@@ -2758,7 +2758,7 @@
 <div class="modal-overlay" id="addSourceModal">
   <div class="modal">
     <div class="modal-header">
-      <div class="modal-title">🏷️ Origen de venta</div>
+      <div class="modal-title" id="sourceModalTitle">🏷️ Origen de venta</div>
       <button class="modal-close" onclick="closeModal('addSourceModal')">✕</button>
     </div>
     <div class="modal-body">
@@ -2769,7 +2769,8 @@
           <input class="form-input" id="sourceEmojiInput" placeholder="O pegá cualquier emoji aquí…"
             oninput="onCustomEmojiInput(this)" style="flex:1;font-size:16px;">
         </div>
-        <div class="emoji-grid"><button type="button" class="emoji-opt" onclick="pickSourceEmoji('📢')">📢</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🔄')">🔄</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🌱')">🌱</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🏷️')">🏷️</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('📋')">📋</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🤝')">🤝</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🏢')">🏢</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('💼')">💼</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🎯')">🎯</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🛒')">🛒</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('💰')">💰</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('💎')">💎</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🔥')">🔥</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('⭐')">⭐</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🚀')">🚀</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('📈')">📈</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🏆')">🏆</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🎁')">🎁</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('📦')">📦</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🧾')">🧾</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('💡')">💡</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🔔')">🔔</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('📱')">📱</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('💻')">💻</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🌐')">🌐</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('✉️')">✉️</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('📞')">📞</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🗣️')">🗣️</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('👥')">👥</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🎪')">🎪</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🏪')">🏪</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🏬')">🏬</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🚚')">🚚</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('✈️')">✈️</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🎓')">🎓</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🩺')">🩺</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('⚙️')">⚙️</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🔧')">🔧</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🎨')">🎨</button><button type="button" class="emoji-opt" onclick="pickSourceEmoji('🎵')">🎵</button></div>
+        <div id="emojiTabs" style="display:flex;gap:6px;overflow-x:auto;margin-top:12px;padding-bottom:2px;"></div>
+        <div class="emoji-grid" id="sourceEmojiGrid" onclick="emojiGridClick(event)" style="margin-top:8px;max-height:210px;"></div>
       </div>
       <div class="form-group">
         <label class="form-label">Nombre del origen</label>
@@ -2784,7 +2785,7 @@
     </div>
     <div class="modal-footer">
       <button class="btn btn-ghost" onclick="closeModal('addSourceModal')">Cerrar</button>
-      <button class="btn btn-primary" onclick="saveNewSource()">✅ Crear origen</button>
+      <button class="btn btn-primary" id="sourceSaveBtn" onclick="saveNewSource()">✅ Crear origen</button>
     </div>
   </div>
 </div>
@@ -3630,7 +3631,7 @@ function loadFromStorage() {
       const savedDist = localStorage.getItem(STORAGE_DISTRIB);
       if (savedDist) {
         const d = JSON.parse(savedDist);
-        if (d && Array.isArray(d.items) && d.items.length) distribState = d;
+        if (d && Array.isArray(d.items) && d.items.length) { distribState = d; if (!Array.isArray(distribState.excluded)) distribState.excluded = []; }
       }
     } catch (e) {}
 
@@ -5560,6 +5561,77 @@ function deleteSeller(id) {
 // ── Gestión de ORÍGENES DE VENTA ──
 let sourceEmojiPick = '🏷️';
 
+// ── Selector grande de emojis (todas las categorías) ──
+const EMOJI_CATS = [
+  { icon: '😀', name: 'Caras',     ranges: [[0x1F600,0x1F64F],[0x1F910,0x1F92F],[0x1F970,0x1F97F],[0x1F480,0x1F480],[0x1F4A9,0x1F4A9]] },
+  { icon: '👋', name: 'Personas',  ranges: [[0x1F440,0x1F450],[0x1F466,0x1F487],[0x1F57A,0x1F57A],[0x1F9D1,0x1F9DF],[0x270A,0x270D]] },
+  { icon: '🐶', name: 'Naturaleza',ranges: [[0x1F400,0x1F43E],[0x1F980,0x1F9AE],[0x1F330,0x1F344],[0x1F311,0x1F320],[0x1F324,0x1F32C],[0x2600,0x2604]] },
+  { icon: '🍔', name: 'Comida',    ranges: [[0x1F345,0x1F37F],[0x1F950,0x1F96F],[0x1F9C0,0x1F9CB]] },
+  { icon: '⚽', name: 'Actividad', ranges: [[0x1F380,0x1F3D3],[0x26BD,0x26BE],[0x1F94A,0x1F94F]] },
+  { icon: '🚗', name: 'Viajes',    ranges: [[0x1F680,0x1F6C5],[0x1F3D4,0x1F3DF],[0x1F3E0,0x1F3F0],[0x1F30D,0x1F310],[0x1F6D0,0x1F6D2],[0x1F6E0,0x1F6EC],[0x1F6F0,0x1F6FC],[0x2708,0x2708],[0x1F9ED,0x1F9ED]] },
+  { icon: '💡', name: 'Objetos',   ranges: [[0x1F4A1,0x1F4FF],[0x1F507,0x1F516],[0x1F9E0,0x1F9FF],[0x1FA70,0x1FAFF],[0x1F3A0,0x1F3AF]] },
+  { icon: '❤️', name: 'Símbolos',  ranges: [[0x1F493,0x1F49F],[0x2764,0x2764],[0x2B50,0x2B55],[0x2705,0x2705],[0x274C,0x274E],[0x2753,0x2757],[0x1F4AF,0x1F4AF],[0x1F534,0x1F53D],[0x26A0,0x26A1],[0x267B,0x267F],[0x2660,0x2668],[0x2194,0x21AA]] },
+];
+let _emojiTab = 0;
+function emojiListFor(cat) {
+  const out = [], seen = new Set();
+  cat.ranges.forEach(([a, b]) => {
+    for (let c = a; c <= b; c++) {
+      const ch = String.fromCodePoint(c);
+      let item = null;
+      try {
+        if (/\p{Emoji_Presentation}/u.test(ch)) item = ch;
+        else if (c > 0xFF && /\p{Emoji}/u.test(ch)) item = ch + '️';
+      } catch (e) { item = ch; }
+      if (item && !seen.has(item)) { seen.add(item); out.push(item); }
+    }
+  });
+  return out;
+}
+function renderEmojiPicker() {
+  const tabs = document.getElementById('emojiTabs');
+  const grid = document.getElementById('sourceEmojiGrid');
+  if (!tabs || !grid) return;
+  tabs.innerHTML = EMOJI_CATS.map((c, i) =>
+    `<button type="button" onclick="setEmojiTab(${i})" title="${c.name}" style="flex:0 0 auto;border:1px solid ${i === _emojiTab ? 'var(--accent)' : 'var(--border)'};background:${i === _emojiTab ? 'rgba(124,58,237,0.25)' : 'transparent'};border-radius:10px;padding:5px 9px;font-size:18px;cursor:pointer;">${c.icon}</button>`).join('');
+  grid.innerHTML = emojiListFor(EMOJI_CATS[_emojiTab]).map(e => `<button type="button" class="emoji-opt">${e}</button>`).join('');
+  grid.scrollTop = 0;
+}
+function setEmojiTab(i) { _emojiTab = i; renderEmojiPicker(); }
+function emojiGridClick(ev) {
+  const t = ev.target;
+  if (t && t.classList && t.classList.contains('emoji-opt')) pickSourceEmoji(t.textContent);
+}
+function lastGrapheme(str) {
+  try {
+    if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+      const arr = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(str)];
+      return arr.length ? arr[arr.length - 1].segment : '';
+    }
+  } catch (e) {}
+  const chars = [...str]; return chars[chars.length - 1] || '';
+}
+
+// ── Editar un origen existente (nombre + emoji). La clave interna NO cambia: sus ventas siguen vinculadas ──
+let editingSourceKey = null;
+function setSourceModalMode(editing) {
+  const t = document.getElementById('sourceModalTitle');
+  const b = document.getElementById('sourceSaveBtn');
+  if (t) t.textContent = editing ? '✏️ Editar origen' : '🏷️ Origen de venta';
+  if (b) b.textContent = editing ? '💾 Guardar cambios' : '✅ Crear origen';
+}
+function editSource(key) {
+  const s = getSource(key); if (!s) return;
+  editingSourceKey = key;
+  sourceEmojiPick = s.emoji || '🏷️';
+  const disp = document.getElementById('sourceEmojiDisplay'); if (disp) disp.textContent = sourceEmojiPick;
+  const ei = document.getElementById('sourceEmojiInput'); if (ei) ei.value = '';
+  const inp = document.getElementById('sourceName'); if (inp) { inp.value = s.name; }
+  setSourceModalMode(true);
+  const body = document.querySelector('#addSourceModal .modal-body'); if (body) body.scrollTop = 0;
+  setTimeout(() => { if (inp) inp.focus(); }, 120);
+}
+
 function openSourceModal() {
   const inp = document.getElementById('sourceName');
   if (inp) inp.value = '';
@@ -5568,6 +5640,9 @@ function openSourceModal() {
   if (disp) disp.textContent = sourceEmojiPick;
   const emojiInp = document.getElementById('sourceEmojiInput');
   if (emojiInp) emojiInp.value = '';
+  editingSourceKey = null;
+  setSourceModalMode(false);
+  renderEmojiPicker();
   renderSourceExistingList();
   document.getElementById('addSourceModal').classList.add('open');
   setTimeout(() => { if (inp) inp.focus(); }, 120);
@@ -5585,8 +5660,7 @@ function onCustomEmojiInput(el) {
   const v = (el.value || '').trim();
   if (v) {
     // Tomar el primer emoji/caracter escrito o pegado
-    const chars = [...v];
-    sourceEmojiPick = chars[chars.length - 1];
+    sourceEmojiPick = lastGrapheme(v) || '🏷️';
     const disp = document.getElementById('sourceEmojiDisplay');
     if (disp) disp.textContent = sourceEmojiPick;
   }
@@ -5616,6 +5690,7 @@ function renderSourceExistingList() {
             <div style="font-size:14px;font-weight:700;color:var(--text2);">${s.emoji} ${s.name}</div>
             <div style="font-size:10.5px;color:var(--text3);margin-top:2px;">${cant} venta${cant!==1?'s':''} registrada${cant!==1?'s':''}</div>
           </div>
+          <button class="income-del" style="margin-right:6px;" onclick="editSource('${s.key}')" title="Editar">✏️</button>
           <button class="income-del" onclick="deleteSource('${s.key}')">✕</button>
         </div>`;
       }).join('')}
@@ -5677,6 +5752,25 @@ function saveNewSource() {
   if (!nombre) { toast('⚠️ Ingresá un nombre'); inp.focus(); return; }
   const key = slugSource(nombre);
   if (!key) { toast('⚠️ Nombre no válido'); inp.focus(); return; }
+  if (editingSourceKey) {
+    const cur = getSource(editingSourceKey);
+    if (!cur) { editingSourceKey = null; setSourceModalMode(false); return; }
+    if (saleSources.some(x => x.key !== cur.key && x.key === key)) { toast('⚠️ Ya existe otro origen con ese nombre'); inp.focus(); return; }
+    cur.name = nombre;
+    cur.emoji = sourceEmojiPick || cur.emoji || '🏷️';
+    editingSourceKey = null;
+    setSourceModalMode(false);
+    inp.value = '';
+    const ei = document.getElementById('sourceEmojiInput'); if (ei) ei.value = '';
+    sourceEmojiPick = '🏷️';
+    const dsp = document.getElementById('sourceEmojiDisplay'); if (dsp) dsp.textContent = sourceEmojiPick;
+    saveToStorage();
+    renderSourceExistingList();
+    if (activeSection === 9) renderIncomeSection('skip');
+    else if (activeSection === 6) renderReportSection();
+    toast(`💾 Origen "${nombre}" actualizado · sus ventas se conservan`);
+    return;
+  }
   if (saleSources.some(s => s.key === key)) {
     toast('⚠️ Ya existe ese origen');
     inp.focus();
@@ -5758,7 +5852,49 @@ const DISTRIB_DEFAULT = [
   { key: 'capital',    name: 'Crecimiento de capital',  pct: 11, on: true },
   { key: 'ganancia',   name: 'Ganancia neta',           pct: 60, on: true }
 ];
-let distribState = { at: 0, items: DISTRIB_DEFAULT.map(i => ({ ...i })), autoCapital: true, autoSkip: {} };
+let distribState = { at: 0, items: DISTRIB_DEFAULT.map(i => ({ ...i })), autoCapital: true, autoSkip: {}, excluded: [] };
+// ── Categorías (orígenes) que entran o no a la distribución de porcentajes ──
+function distribExcludedList() {
+  if (!distribState) return [];
+  if (!Array.isArray(distribState.excluded)) distribState.excluded = [];
+  return distribState.excluded;
+}
+function distribSourceIncluded(e) {
+  if (!e) return false;
+  const ex = distribExcludedList();
+  return !(e.source && ex.indexOf(e.source) !== -1);
+}
+function distribToggleSource(key) {
+  const ex = distribExcludedList();
+  const i = ex.indexOf(key);
+  if (i === -1) ex.push(key); else ex.splice(i, 1);
+  distribSave();
+  renderIncomeSection('skip');
+  const s = getSource(key);
+  toast(i === -1 ? `⛔ ${s ? s.name : key}: sin porcentajes (el dinero queda aparte)` : `✅ ${s ? s.name : key}: vuelve a la distribución`);
+}
+function distribSourcesBlockHtml(dayEntries) {
+  if (!saleSources.length) return '';
+  const ex = distribExcludedList();
+  const rows = saleSources.map(s => {
+    const inc = ex.indexOf(s.key) === -1;
+    const amt = (dayEntries || []).filter(e => e.source === s.key).reduce((t, e) => t + (parseFloat(e.amount) || 0), 0);
+    return `
+    <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid rgba(255,255,255,0.07);">
+      <div style="flex:1;min-width:0;font-size:13px;font-weight:700;${inc ? '' : 'opacity:.5;text-decoration:line-through;'}">${s.emoji} ${escTxt(s.name)}</div>
+      <div style="font-size:12px;color:var(--text3);font-family:'JetBrains Mono',monospace;">${amt ? _money(amt) : ''}</div>
+      <button onclick="distribToggleSource('${s.key}')" title="${inc ? 'Excluir de la distribución' : 'Volver a incluir'}"
+        style="background:none;border:1px solid var(--border);border-radius:8px;width:34px;height:34px;font-size:15px;cursor:pointer;">${inc ? '✅' : '⛔'}</button>
+    </div>`;
+  }).join('');
+  return `
+      <div style="margin-top:12px;padding:10px;border-radius:12px;border:1px solid var(--border);">
+        <div style="font-size:12px;font-weight:800;color:#facc15;letter-spacing:.5px;">🏷️ Categorías de ingreso que entran a la distribución</div>
+        <div style="font-size:11px;color:var(--text3);margin:2px 0 4px;">Las que desmarques no se reparten en porcentajes, no suman capital automático ni IVA: ese dinero queda aparte (por ejemplo, directo al auto).</div>
+        ${rows}
+      </div>`;
+}
+
 let _distribBase = 0;
 let _distribSaveTimer = null;
 
@@ -5783,7 +5919,7 @@ function reconcileAutoCapital() {
   const totals = {};
   Object.keys(incomeData || {}).forEach(mk => {
     (Array.isArray(incomeData[mk]) ? incomeData[mk] : []).forEach(e => {
-      if (e && e.date && e.date >= DISTRIB_AUTO_SINCE) totals[e.date] = (totals[e.date] || 0) + (parseFloat(e.amount) || 0);
+      if (e && e.date && e.date >= DISTRIB_AUTO_SINCE && distribSourceIncluded(e)) totals[e.date] = (totals[e.date] || 0) + (parseFloat(e.amount) || 0);
     });
   });
   const existing = {};
@@ -5905,7 +6041,7 @@ function distribReset() {
   toast('↺ Porcentajes restablecidos (19 / 10 / 11 / 60)');
 }
 
-function distribCardHtml(base, label) {
+function distribCardHtml(base, label, dayEntries) {
   _distribBase = base;
   const rows = distribState.items.map((it, i) => `
     <div style="display:flex;align-items:center;gap:8px;padding:10px 0;border-top:1px solid rgba(255,255,255,0.07);">
@@ -5933,6 +6069,7 @@ function distribCardHtml(base, label) {
         <span>Total distribuido</span><span id="distribTotal"></span>
       </div>
       <div id="distribNote" style="font-size:12px;text-align:right;"></div>
+      ${distribSourcesBlockHtml(dayEntries)}
       ${(() => {
         const on = distribState.autoCapital !== false;
         const vIso = getViewedISO();
@@ -5972,7 +6109,7 @@ function capitalDisponibleFor(monthKey) {
 function ivaMesFor(monthKey) {
   let iva = 0;
   (Array.isArray(incomeData[monthKey]) ? incomeData[monthKey] : []).forEach(e => {
-    if (e && e.date && e.date >= IVA_SINCE) iva += Math.round((parseFloat(e.amount) || 0) * IVA_RATE);
+    if (e && e.date && e.date >= IVA_SINCE && distribSourceIncluded(e)) iva += Math.round((parseFloat(e.amount) || 0) * IVA_RATE);
   });
   return iva;
 }
@@ -5980,7 +6117,7 @@ function ivaMesFor(monthKey) {
 function ivaMesPorDia(monthKey) {
   const m = {};
   (Array.isArray(incomeData[monthKey]) ? incomeData[monthKey] : []).forEach(e => {
-    if (e && e.date && e.date >= IVA_SINCE) m[e.date] = (m[e.date] || 0) + (parseFloat(e.amount) || 0);
+    if (e && e.date && e.date >= IVA_SINCE && distribSourceIncluded(e)) m[e.date] = (m[e.date] || 0) + (parseFloat(e.amount) || 0);
   });
   return Object.values(m).reduce((s, t) => s + Math.round(t * IVA_RATE), 0);
 }
@@ -6027,7 +6164,7 @@ function ivaCardHtml(viewedISO) {
   const daysOf = (key) => {
     const m = {};
     (Array.isArray(incomeData[key]) ? incomeData[key] : []).forEach(e => {
-      if (e && e.date && e.date >= IVA_SINCE) (m[e.date] = m[e.date] || []).push(e);
+      if (e && e.date && e.date >= IVA_SINCE && distribSourceIncluded(e)) (m[e.date] = m[e.date] || []).push(e);
     });
     return m;
   };
@@ -6318,7 +6455,7 @@ function renderIncomeSection(closeKeyboard) {
         </div>`}
 
 
-    ${distribCardHtml(dayTotal, isToday ? 'de hoy' : 'de ese día')}
+    ${distribCardHtml(dayEntries.filter(distribSourceIncluded).reduce((t, e) => t + (parseFloat(e.amount) || 0), 0), isToday ? 'de hoy' : 'de ese día', dayEntries)}
 
     ${totalesCardHtml(viewedISO)}
 
