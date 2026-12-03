@@ -4937,7 +4937,7 @@ function buildClientCard(c) {
 // ───────── Seguimiento automatizado (con la mini app "Auto Seguimiento" del celular) ─────────
 // La PWA arma la lista de mensajes y se la entrega a la mini app Android, que usa accesibilidad
 // para tocar "Enviar" en WhatsApp y muestra la burbuja de pausar / detener / reanudar.
-const AUTO_APK_URL = 'https://github.com/Proyectopasivo2026/autoseguimiento/releases/latest/download/autoseguimiento.apk';
+const AUTO_APK_URL = 'https://github.com/Proyectopasivo2026/autoseguimiento/releases/latest/download/MylifeApp.apk';
 const AUTO_PKG = 'cl.proyectopasivo.autoseguimiento';
 const AUTO_KEY = 'mylifeapp_autofollow_v1';
 
@@ -4978,6 +4978,7 @@ function autoFollowBannerHtml(upcoming) {
       <div style="flex:1;min-width:0;">
         <div style="font-size:14px;font-weight:800;color:#a78bfa;">🤖 Seguimiento automatizado</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px;line-height:1.35;">${detalle}</div>
+        <div onclick="autoOpenSetup()" style="font-size:11px;color:#a78bfa;margin-top:4px;text-decoration:underline;cursor:pointer;">🔐 Activar permiso de accesibilidad</div>
       </div>
       <button onclick="autoFollowConfig()" title="Ajustes" style="background:none;border:1px solid var(--border);border-radius:10px;width:34px;height:34px;font-size:15px;cursor:pointer;">⚙️</button>
       <button onclick="autoFollowToggle()" aria-label="Activar seguimiento automatizado"
@@ -5013,6 +5014,11 @@ function autoLaunchCompanion(items, cfg) {
   const fb = encodeURIComponent(AUTO_APK_URL);
   // Si la mini app no está instalada, Chrome abre la descarga del APK
   window.location.href = `intent://start#Intent;scheme=mylifeauto;package=${AUTO_PKG};S.d=${b64};S.browser_fallback_url=${fb};end`;
+}
+
+function autoOpenSetup() {
+  const fb = encodeURIComponent(AUTO_APK_URL);
+  window.location.href = `intent://setup#Intent;scheme=mylifeauto;package=${AUTO_PKG};S.browser_fallback_url=${fb};end`;
 }
 
 function autoFollowConfig() {
