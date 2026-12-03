@@ -1,1 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "cl.proyectopasivo.autoseguimiento",
+      "sha256_cert_fingerprints": [
+        "C9:61:E3:60:4A:AC:AD:73:46:8F:68:F7:34:07:71:1A:E4:C0:9A:66:01:A2:B8:E8:AF:BD:4C:D0:29:9D:75:67"
+      ]
+    }
+  }
+]
 
