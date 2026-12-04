@@ -5039,7 +5039,11 @@ function autoFollowHandleReturn() {
     let s = a.replace(/-/g, '+').replace(/_/g, '/');
     while (s.length % 4) s += '=';
     const r = JSON.parse(decodeURIComponent(escape(atob(s))));
+    // Cada mensaje enviado equivale a pulsar "Omitir" en ese seguimiento: desaparece de la lista
     (r.sent || []).forEach(k => markNotificationSent(String(k)));
+    try {
+      if (typeof gAccessToken !== 'undefined' && gAccessToken && typeof saveAllDataToDrive === 'function') saveAllDataToDrive();
+    } catch (e) {}
     autoSave({ on: false });
     try { history.replaceState(null, '', location.pathname); } catch (e) {}
     if (typeof saveToStorage === 'function') saveToStorage();
