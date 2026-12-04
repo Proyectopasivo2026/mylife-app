@@ -10558,6 +10558,18 @@ function mergeSyncData(local, remote, base) {
   return out;
 }
 
+// Cuenta cuántos datos de negocio hay (clientes + meses con ventas/gastos/capital)
+function _bizCount(p) {
+  let n = 0;
+  try {
+    const c = JSON.parse(p['mylifeapp_clients_v1'] || '[]'); if (Array.isArray(c)) n += c.length;
+    ['mylifeapp_income_v1', 'mylifeapp_expense_v1', 'mylifeapp_capital_v1'].forEach(k => {
+      const o = JSON.parse(p[k] || '{}'); if (o && typeof o === 'object') n += Object.keys(o).length;
+    });
+  } catch (e) {}
+  return n;
+}
+
 async function saveAllDataToDrive() {
   try {
     await ensureValidToken();
@@ -10565,6 +10577,26 @@ async function saveAllDataToDrive() {
     let fileContent = JSON.stringify(packed);
 
     const existingFile = await driveFindFile();
+
+    // ── Protección anti-borrado ──
+    // Si ESTE dispositivo no tiene datos de negocio (clientes, ventas, gastos, capital) pero Drive sí,
+    // jamás se sube la copia vacía: se descarga lo de Drive. Evita que una app recién instalada o con
+    // almacenamiento vacío pise tus datos.
+    if (existingFile && _bizCount(packed) === 0) {
+      try {
+        const rr = await driveGetFileContent(existingFile.id);
+        const rp = JSON.parse(rr);
+        if (rp && typeof rp === 'object' && _bizCount(rp) > 0) {
+          unpackAllDataFromDrive(rp);
+          _lastKnownDriveModifiedTime = existingFile.modifiedTime;
+          saveSyncBase(packAllDataForDrive());
+          clearPendingSync();
+          if (typeof loadFromStorage === 'function') { loadFromStorage(); renderSidebar(); refreshCurrentView(); }
+          console.log('🛡️ Se evitó subir datos vacíos; se restauró lo que había en Drive');
+          return;
+        }
+      } catch (e) { return; } // ante la duda, no subir nada
+    }
 
     // ── Fusión segura ──
     // Si en Drive hay una versión que este dispositivo NO ha visto (otro
