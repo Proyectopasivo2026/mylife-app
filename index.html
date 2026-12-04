@@ -4976,9 +4976,8 @@ function autoFollowBannerHtml(upcoming) {
   return `
     <div style="background:rgba(167,139,250,0.1);border:1px solid rgba(167,139,250,0.35);border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px;">
       <div style="flex:1;min-width:0;">
-        <div style="font-size:14px;font-weight:800;color:#a78bfa;">🤖 Seguimiento automatizado</div>
+        <div style="font-size:14px;font-weight:800;color:#a78bfa;">🔥 Seguimiento automatizado</div>
         <div style="font-size:11px;color:var(--text3);margin-top:2px;line-height:1.35;">${detalle}</div>
-        <div onclick="autoOpenSetup()" style="font-size:11px;color:#a78bfa;margin-top:4px;text-decoration:underline;cursor:pointer;">🔐 Activar permiso de accesibilidad</div>
       </div>
       <button onclick="autoFollowConfig()" title="Ajustes" style="background:none;border:1px solid var(--border);border-radius:10px;width:34px;height:34px;font-size:15px;cursor:pointer;">⚙️</button>
       <button onclick="autoFollowToggle()" aria-label="Activar seguimiento automatizado"
@@ -5016,11 +5015,6 @@ function autoLaunchCompanion(items, cfg) {
   window.location.href = `intent://start#Intent;scheme=mylifeauto;package=${AUTO_PKG};S.d=${b64};S.browser_fallback_url=${fb};end`;
 }
 
-function autoOpenSetup() {
-  const fb = encodeURIComponent(AUTO_APK_URL);
-  window.location.href = `intent://setup#Intent;scheme=mylifeauto;package=${AUTO_PKG};S.browser_fallback_url=${fb};end`;
-}
-
 function autoFollowConfig() {
   const cfg = autoCfg();
   const cap = prompt('Máximo de mensajes por tanda:', String(cfg.cap));
@@ -5051,7 +5045,7 @@ function autoFollowHandleReturn() {
     if (typeof saveToStorage === 'function') saveToStorage();
     if (activeSection === 5 && typeof safeRenderClients === 'function') safeRenderClients();
     const f = (r.failed || []).length;
-    toast(`🤖 ${(r.sent || []).length} mensaje${(r.sent || []).length !== 1 ? 's' : ''} enviado${(r.sent || []).length !== 1 ? 's' : ''}${f ? ' · ' + f + ' con error' : ''}`);
+    toast(`🔥 ${(r.sent || []).length} mensaje${(r.sent || []).length !== 1 ? 's' : ''} enviado${(r.sent || []).length !== 1 ? 's' : ''}${f ? ' · ' + f + ' con error' : ''}`);
   } catch (e) {}
 }
 window.addEventListener('load', () => setTimeout(autoFollowHandleReturn, 1500));
