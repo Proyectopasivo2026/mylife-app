@@ -4945,13 +4945,14 @@ function autoCfg() {
   let c = {};
   try { c = JSON.parse(localStorage.getItem(AUTO_KEY) || '{}') || {}; } catch (e) {}
   const cap = parseInt(c.cap, 10), min = parseInt(c.min, 10), max = parseInt(c.max, 10);
-  const o = { on: !!c.on, cap: cap > 0 ? cap : 30, min: min > 0 ? min : 5, max: max > 0 ? max : 15 };
+  const o = { on: !!c.on, capAuto: c.capAuto !== false, cap: cap > 0 ? cap : 30, min: min > 0 ? min : 5, max: max > 0 ? max : 15 };
   if (o.max < o.min) o.max = o.min;
   return o;
 }
 function autoSave(patch) {
   try { localStorage.setItem(AUTO_KEY, JSON.stringify({ ...autoCfg(), ...patch })); } catch (e) {}
 }
+function autoEffCap(cfg, n) { return cfg.capAuto ? Math.max(1, n) : cfg.cap; }
 function autoIsAndroid() { return /Android/i.test(navigator.userAgent) && !isDesktopApp(); }
 
 function autoBuildItems(cap) {
@@ -4972,7 +4973,7 @@ function autoFollowBannerHtml(upcoming) {
   const n = (upcoming || []).filter(u => (u.phone || '').replace(/\D/g, '')).length;
   const detalle = cfg.on
     ? 'En curso en el celular · usa la burbuja para pausar o detener'
-    : `${Math.min(n, cfg.cap)} de ${n} mensajes listos · uno cada ${cfg.min}–${cfg.max} s · máx. ${cfg.cap} por tanda`;
+    : `${n ? Math.min(n, autoEffCap(cfg, n)) : 0} de ${n} mensajes listos · uno cada ${cfg.min}–${cfg.max} s · ${cfg.capAuto ? 'tanda automática (todos los pendientes)' : 'máx. ' + cfg.cap + ' por tanda'}`;
   return `
     <div style="background:rgba(167,139,250,0.1);border:1px solid rgba(167,139,250,0.35);border-radius:12px;padding:12px 14px;margin-bottom:14px;display:flex;align-items:center;gap:10px;">
       <div style="flex:1;min-width:0;">
@@ -4995,6 +4996,8 @@ function autoFollowToggle() {
     toast('Seguimiento automatizado desactivado');
     return;
   }
+  const nPend = getUpcomingFollowUps().filter(u => (u.phone || '').replace(/\D/g, '')).length;
+  cfg.cap = autoEffCap(cfg, nPend);
   const items = autoBuildItems(cfg.cap);
   if (!items.length) { toast('⚠️ No hay seguimientos con número de teléfono'); return; }
   const ok = confirm(
@@ -5017,18 +5020,20 @@ function autoLaunchCompanion(items, cfg) {
 
 function autoFollowConfig() {
   const cfg = autoCfg();
-  const cap = prompt('Máximo de mensajes por tanda:', String(cfg.cap));
+  const cap = prompt('Máximo de mensajes por tanda.\nEscribe 0 o "auto" para que se ajuste solo a los seguimientos pendientes de cada día:', cfg.capAuto ? 'auto' : String(cfg.cap));
   if (cap === null) return;
-  const min = prompt('Espera MÍNIMA entre mensajes (segundos):', String(cfg.min));
+  const min = prompt('Espera MÍNIMA entre mensajes (segundos, desde 1):', String(cfg.min));
   if (min === null) return;
-  const max = prompt('Espera MÁXIMA entre mensajes (segundos):', String(cfg.max));
+  const max = prompt('Espera MÁXIMA entre mensajes (segundos, desde 1):', String(cfg.max));
   if (max === null) return;
-  const c = Math.max(1, parseInt(cap, 10) || cfg.cap);
-  const mn = Math.max(5, parseInt(min, 10) || cfg.min);
-  const mx = Math.max(mn, parseInt(max, 10) || cfg.max);
-  autoSave({ cap: c, min: mn, max: mx });
+  const capT = String(cap).trim().toLowerCase();
+  const capN = parseInt(capT, 10);
+  const auto = capT === '' || capT === 'auto' || capT === '0' || !(capN > 0);
+  const mn = Math.max(1, parseInt(min, 10) || 1);
+  const mx = Math.max(mn, parseInt(max, 10) || mn);
+  autoSave({ capAuto: auto, cap: auto ? cfg.cap : capN, min: mn, max: mx });
   safeRenderClients();
-  toast(`⚙️ ${c} por tanda · cada ${mn}–${mx} s`);
+  toast(`⚙️ ${auto ? 'tanda automática' : capN + ' por tanda'} · cada ${mn}–${mx} s`);
 }
 
 // Al volver de la mini app trae la lista de enviados: se marcan como hechos
