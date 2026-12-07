@@ -6148,14 +6148,26 @@ function distribRefreshNumbers() {
   }
 }
 
+let _distribDirty = false, _distribIdle = null;
 function distribSetPct(i, value) {
   const it = distribState.items[i]; if (!it) return;
   let v = parseFloat(String(value).replace(',', '.'));
   if (!isFinite(v) || v < 0) v = 0;
   if (v > 100) v = 100;
   it.pct = v;
+  _distribDirty = true;
   distribRefreshNumbers();
+  // Guarda solo cuando dejas de escribir (así no se corta la edición)
+  clearTimeout(_distribIdle);
+  _distribIdle = setTimeout(() => { distribSave(); }, 1500);
+}
+// Al terminar de editar (salir del campo / Enter): se guarda y se recalculan IVA y totales
+function distribCommit() {
+  if (!_distribDirty) return;
+  _distribDirty = false;
+  clearTimeout(_distribIdle);
   distribSave();
+  renderIncomeSection('skip');
 }
 
 function distribToggle(i) {
@@ -6180,7 +6192,7 @@ function distribCardHtml(base, label, dayEntries) {
       <div style="flex:1;min-width:0;font-size:14px;font-weight:700;${it.on ? '' : 'opacity:.5;text-decoration:line-through;'}">${it.name}</div>
       <div style="display:flex;align-items:center;gap:2px;">
         <input type="text" inputmode="decimal" value="${_fmtPct(it.pct)}" ${it.on ? '' : 'disabled'}
-          oninput="distribSetPct(${i}, this.value)" onfocus="this.select()"
+          oninput="distribSetPct(${i}, this.value)" onchange="distribCommit()" onblur="distribCommit()" onkeydown="if(event.key==='Enter'){this.blur();}" onfocus="this.select()"
           style="width:52px;text-align:right;font-size:15px;font-weight:800;padding:6px 6px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-family:'JetBrains Mono',monospace;${it.on ? '' : 'opacity:.4;'}">
         <span style="font-size:13px;color:var(--text3);">%</span>
       </div>
@@ -6222,7 +6234,15 @@ function distribCardHtml(base, label, dayEntries) {
 let remanenteData = {}; // { 'YYYY-MM': [ { amount (+ suma / - descuento), date, ts, desc } ] }
 
 // ───────── IVA de ventas mensual (solo lectura) ─────────
-const IVA_RATE = 0.19;
+// El IVA sigue el porcentaje definido en la distribución: si está en 0 u omitido, no se contabiliza
+function ivaRate() {
+  try {
+    const it = (distribState.items || []).find(x => x.key === 'iva');
+    if (!it || !it.on) return 0;
+    const p = parseFloat(it.pct);
+    return isFinite(p) && p > 0 ? p / 100 : 0;
+  } catch (e) { return 0; }
+}
 const IVA_SINCE = '2026-11-19'; // día en que se activó la distribución de ventas
 
 
@@ -6240,7 +6260,7 @@ function capitalDisponibleFor(monthKey) {
 function ivaMesFor(monthKey) {
   let iva = 0;
   (Array.isArray(incomeData[monthKey]) ? incomeData[monthKey] : []).forEach(e => {
-    if (e && e.date && e.date >= IVA_SINCE && distribSourceIncluded(e)) iva += Math.round((parseFloat(e.amount) || 0) * IVA_RATE);
+    if (e && e.date && e.date >= IVA_SINCE && distribSourceIncluded(e)) iva += Math.round((parseFloat(e.amount) || 0) * ivaRate());
   });
   return iva;
 }
@@ -6250,7 +6270,7 @@ function ivaMesPorDia(monthKey) {
   (Array.isArray(incomeData[monthKey]) ? incomeData[monthKey] : []).forEach(e => {
     if (e && e.date && e.date >= IVA_SINCE && distribSourceIncluded(e)) m[e.date] = (m[e.date] || 0) + (parseFloat(e.amount) || 0);
   });
-  return Object.values(m).reduce((s, t) => s + Math.round(t * IVA_RATE), 0) + ivaAdjTotal(monthKey);
+  return Object.values(m).reduce((s, t) => s + Math.round(t * ivaRate()), 0) + ivaAdjTotal(monthKey);
 }
 
 function totalesCardHtml(viewedISO) {
@@ -6392,7 +6412,7 @@ function ivaCardHtml(viewedISO) {
   const days = daysOf(mk);
   const dates = Object.keys(days).sort().reverse();
   let ventasMes = 0, ivaMes = 0;
-  dates.forEach(d => { const t = sumDay(days[d]); ventasMes += t; ivaMes += Math.round(t * IVA_RATE); });
+  dates.forEach(d => { const t = sumDay(days[d]); ventasMes += t; ivaMes += Math.round(t * ivaRate()); });
   const ivaAdjMes = ivaAdjTotal(mk);
   const ivaTotal = ivaMes + ivaAdjMes;
   const ivaAdjRows = (Array.isArray(ivaAdjData[mk]) ? ivaAdjData[mk] : []).map((e, index) => ({ e, index })).sort((a, b) => (b.e.ts || 0) - (a.e.ts || 0));
@@ -6400,7 +6420,7 @@ function ivaCardHtml(viewedISO) {
   let ventasTodo = 0, ivaTodo = 0;
   Object.keys(incomeData).forEach(k => {
     const dd = daysOf(k);
-    Object.keys(dd).forEach(d => { const t = sumDay(dd[d]); ventasTodo += t; ivaTodo += Math.round(t * IVA_RATE); });
+    Object.keys(dd).forEach(d => { const t = sumDay(dd[d]); ventasTodo += t; ivaTodo += Math.round(t * ivaRate()); });
   });
   const fmt = (n) => '$' + Math.round(n).toLocaleString('es-CL');
   const rows = dates.map(d => {
@@ -6411,14 +6431,14 @@ function ivaCardHtml(viewedISO) {
         <summary style="cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none;">
           <span style="flex:1;font-size:13px;font-weight:700;">${DOW[dt.getDay()]} ${formatIncomeDate(d)}</span>
           <span style="font-size:12px;color:var(--text2);">${fmt(t)}</span>
-          <span style="min-width:74px;text-align:right;font-size:13px;font-weight:800;color:#38bdf8;font-family:'JetBrains Mono',monospace;">${fmt(Math.round(t * IVA_RATE))}</span>
+          <span style="min-width:74px;text-align:right;font-size:13px;font-weight:800;color:#38bdf8;font-family:'JetBrains Mono',monospace;">${fmt(Math.round(t * ivaRate()))}</span>
         </summary>
         <div style="margin:6px 0 2px 8px;">
           ${[...arr].sort((a, b) => (a.ts || 0) - (b.ts || 0)).map(e => `
             <div style="display:flex;gap:8px;font-size:12px;color:var(--text3);padding:2px 0;">
               <span style="flex:1;min-width:0;">${e.desc ? escTxt(e.desc) : (e.source ? sourceLabel(e.source) : 'Venta')}</span>
               <span>${fmt(e.amount)}</span>
-              <span style="min-width:60px;text-align:right;color:#38bdf8;">${fmt((parseFloat(e.amount) || 0) * IVA_RATE)}</span>
+              <span style="min-width:60px;text-align:right;color:#38bdf8;">${fmt((parseFloat(e.amount) || 0) * ivaRate())}</span>
             </div>`).join('')}
         </div>
       </details>`;
@@ -6430,12 +6450,12 @@ function ivaCardHtml(viewedISO) {
     <div class="income-add-box" style="margin-top:14px;">
       <div style="font-size:13px;font-weight:800;color:#38bdf8;letter-spacing:1px;text-transform:uppercase;text-align:center;">🧾 IVA de ventas mensual</div>
       <div style="font-size:38px;font-weight:900;color:#38bdf8;text-align:center;line-height:1.15;margin:6px 0 2px;">${fmt(ivaTotal)}</div>
-      <div style="font-size:11px;color:var(--text3);text-align:center;margin-bottom:12px;">IVA ${Math.round(IVA_RATE * 100)}% acumulado en ${MONTHS[vm-1]} · desde el ${formatIncomeDate(IVA_SINCE)}</div>
+      <div style="font-size:11px;color:var(--text3);text-align:center;margin-bottom:12px;">IVA ${_fmtPct(ivaRate() * 100)}% acumulado en ${MONTHS[vm-1]} · desde el ${formatIncomeDate(IVA_SINCE)}</div>
       <div style="display:flex;justify-content:space-between;font-size:13px;padding:6px 0;border-top:1px solid rgba(255,255,255,0.1);">
         <span style="color:var(--text3);">Ventas totales de ${MONTHS[vm-1]}</span><strong>${fmt(ventasMes)}</strong>
       </div>
       <div style="display:flex;justify-content:space-between;font-size:13px;padding:6px 0;">
-        <span style="color:var(--text3);">IVA (${Math.round(IVA_RATE * 100)}%)</span><strong style="color:#38bdf8;">${fmt(ivaMes)}</strong>
+        <span style="color:var(--text3);">IVA (${_fmtPct(ivaRate() * 100)}%)</span><strong style="color:#38bdf8;">${fmt(ivaMes)}</strong>
       </div>
       ${ivaAdjMes !== 0 ? `<div style="display:flex;justify-content:space-between;font-size:13px;padding:6px 0;">
         <span style="color:var(--text3);">Ajustes manuales</span><strong style="color:${ivaAdjMes < 0 ? '#f87171' : '#38bdf8'};">${ivaAdjMes < 0 ? '−' : '+'}${fmt(Math.abs(ivaAdjMes))}</strong>
