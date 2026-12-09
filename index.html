@@ -5045,7 +5045,7 @@ function autoFollowHandleReturn() {
     while (s.length % 4) s += '=';
     const r = JSON.parse(decodeURIComponent(escape(atob(s))));
     // Cada mensaje enviado equivale a pulsar "Omitir" en ese seguimiento: desaparece de la lista
-    (r.sent || []).forEach(k => markNotificationSent(String(k)));
+    (r.sent || []).forEach(k => { markNotificationSent(String(k)); markFollowUpGroup(String(k)); });
     try {
       if (typeof gAccessToken !== 'undefined' && gAccessToken && typeof saveAllDataToDrive === 'function') saveAllDataToDrive();
     } catch (e) {}
@@ -9863,8 +9863,23 @@ function getUpcomingFollowUps() {
   return results.sort((a, b) => a.daysToMilestone - b.daysToMilestone);
 }
 
+// Si un cliente compró varias licencias el mismo día, la lista muestra un solo seguimiento por hito.
+// Al omitir/enviar ese, se omiten también los de sus otras licencias; si no, aparecían como "sobrantes".
+function markFollowUpGroup(key) {
+  try {
+    (clients || []).forEach(c => {
+      const ps = (c.purchases || []).filter(p => p && p.date);
+      FOLLOWUP_MILESTONES.forEach(m => {
+        const keys = ps.map(p => `dismiss_${c.id}_${p.date}_${p.software}_${m.months}`);
+        if (keys.includes(key)) keys.forEach(k => markNotificationSent(k));
+      });
+    });
+  } catch (e) {}
+}
+
 function dismissFollowUp(key) {
   markNotificationSent(key); // reutiliza el mismo storage de "ya enviado"
+  markFollowUpGroup(key);
   // Subida inmediata a Drive — no esperamos el debounce de 4s, para que
   // el "omitir" se refleje en el otro dispositivo lo antes posible.
   if (typeof gAccessToken !== 'undefined' && gAccessToken && typeof saveAllDataToDrive === 'function') {
@@ -10816,11 +10831,167 @@ function showSyncErrorPanel(message) {
 // editan casi al mismo tiempo (ej. renombrar una sección en uno y
 // registrar algo en el otro), la ventana en la que uno podría pisar el
 // cambio del otro con datos desactualizados sea mucho más corta.
+// ───────── Bandeja de órdenes ─────────
+// Claude puede dejar en tu Drive un archivo "MyLifeApp_inbox_….json" con órdenes (agregar cliente,
+// compra, venta o gasto). La app lo lee sola cada pocos segundos, aplica los cambios y los sincroniza.
+// Así se puede trabajar en MylifeApp sin tomar el control de la pantalla. Solo AGREGA o corrige
+// datos; nunca borra nada.
+const INBOX_PENDING_KEY = 'mylifeapp_inbox_pending_v1';
+const INBOX_DONE_KEY = 'mylifeapp_inbox_done_v1';
+let _inboxBusy = false, _inboxTick = 0;
+
+function _inboxDoneList() { try { return JSON.parse(localStorage.getItem(INBOX_DONE_KEY) || '[]'); } catch (e) { return []; } }
+function _inboxMarkDone(id) {
+  const d = _inboxDoneList(); d.push(id);
+  try { localStorage.setItem(INBOX_DONE_KEY, JSON.stringify(d.slice(-1000))); } catch (e) {}
+}
+function _inboxNum(v) { return typeof v === 'number' ? v : parseChileanNumber(v); }
+function _inboxIso(d) { return (typeof d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(d)) ? d : getTodayISO(); }
+function _inboxFindClient(ref) {
+  if (!ref) return null;
+  if (typeof ref === 'string') ref = { name: ref };
+  if (ref.id) { const c = clients.find(x => x.id === ref.id); if (c) return c; }
+  const dig = String(ref.phone || '').replace(/\D/g, '');
+  if (dig.length >= 8) {
+    const c = clients.find(x => String(x.phone || '').replace(/\D/g, '').slice(-8) === dig.slice(-8));
+    if (c) return c;
+  }
+  const nm = String(ref.name || '').trim().toLowerCase();
+  if (nm) {
+    const m = clients.filter(x => String(x.name || '').trim().toLowerCase() === nm);
+    if (m.length === 1) return m[0];
+  }
+  return null;
+}
+function _inboxAddPurchase(c, p) {
+  const price = _inboxNum(p.price);
+  if (!(price > 0)) return 'precio inválido';
+  c.purchases.push({
+    date: _inboxIso(p.date), software: String(p.software || '').trim(), price,
+    qty: parseInt(p.qty, 10) || 1, renewal: p.renewal || '1 año', desc: String(p.desc || '').trim()
+  });
+  return null;
+}
+// Devuelve { ok, msg }
+function _inboxApply(cmd, n) {
+  const op = cmd && cmd.op;
+  if (op === 'addClient') {
+    const name = String(cmd.name || '').trim();
+    const phone = String(cmd.phone || '').trim();
+    if (!name) return { ok: false, msg: 'falta el nombre' };
+    if (phone.replace(/\D/g, '').length < 8) return { ok: false, msg: 'teléfono inválido (' + name + ')' };
+    let c = _inboxFindClient({ phone });
+    let msg = 'cliente ' + name;
+    if (c) msg = name + ' ya existía';
+    else {
+      c = { id: 'c' + Date.now() + Math.floor(Math.random() * 900 + 100), name, phone, desc: String(cmd.desc || '').trim(), purchases: [] };
+      clients.push(c);
+    }
+    const ps = Array.isArray(cmd.purchases) ? cmd.purchases : (cmd.purchase ? [cmd.purchase] : []);
+    for (const p of ps) { const e = _inboxAddPurchase(c, p); if (e) return { ok: false, msg: name + ': ' + e }; }
+    return { ok: true, msg: msg + (ps.length ? ' + ' + ps.length + ' compra(s)' : '') };
+  }
+  if (op === 'addPurchase') {
+    const c = _inboxFindClient(cmd.client);
+    if (!c) return { ok: false, msg: 'cliente no encontrado' };
+    const e = _inboxAddPurchase(c, cmd.purchase || cmd);
+    return e ? { ok: false, msg: c.name + ': ' + e } : { ok: true, msg: 'compra de ' + c.name };
+  }
+  if (op === 'updateClient') {
+    const c = _inboxFindClient(cmd.client);
+    if (!c) return { ok: false, msg: 'cliente no encontrado' };
+    const s = cmd.set || {};
+    if (s.name) c.name = String(s.name).trim();
+    if (s.phone && String(s.phone).replace(/\D/g, '').length >= 8) c.phone = String(s.phone).trim();
+    if (typeof s.desc === 'string') c.desc = s.desc.trim();
+    return { ok: true, msg: 'cliente ' + c.name + ' actualizado' };
+  }
+  if (op === 'addIncome') {
+    const amount = _inboxNum(cmd.amount);
+    if (!(amount > 0)) return { ok: false, msg: 'venta con monto inválido' };
+    const date = _inboxIso(cmd.date), key = date.slice(0, 7);
+    const src = cmd.source && getSource(cmd.source) ? cmd.source : 'publicidad';
+    if (!incomeData[key]) incomeData[key] = [];
+    incomeData[key].push({
+      amount, date, ts: Date.now() + n, source: src,
+      campaignId: cmd.campaignId || null, sellerId: cmd.sellerId || null, desc: String(cmd.desc || '').trim()
+    });
+    return { ok: true, msg: 'venta $' + amount.toLocaleString('es-CL') + ' (' + date + ')' };
+  }
+  if (op === 'addExpense') {
+    const amount = _inboxNum(cmd.amount);
+    if (!(amount > 0)) return { ok: false, msg: 'gasto con monto inválido' };
+    const date = _inboxIso(cmd.date), key = date.slice(0, 7);
+    if (!expenseData[key]) expenseData[key] = [];
+    expenseData[key].push({
+      amount, date, ts: Date.now() + n, desc: String(cmd.desc || '').trim(),
+      type: cmd.type && getExpenseType(cmd.type) ? cmd.type : ''
+    });
+    return { ok: true, msg: 'gasto $' + amount.toLocaleString('es-CL') + ' (' + date + ')' };
+  }
+  return { ok: false, msg: 'orden desconocida: ' + op };
+}
+async function _inboxProcess(raw) {
+  let data;
+  try { data = JSON.parse(raw); } catch (e) { localStorage.removeItem(INBOX_PENDING_KEY); toast('⚠️ Bandeja: archivo de órdenes ilegible'); return; }
+  const cmds = Array.isArray(data) ? data : (Array.isArray(data.cmds) ? data.cmds : []);
+  const done = new Set(_inboxDoneList());
+  let ok = 0; const fails = [];
+  cmds.forEach((cmd, i) => {
+    const id = cmd && cmd.id ? String(cmd.id) : null;
+    if (id && done.has(id)) return;
+    let r;
+    try { r = _inboxApply(cmd, i); } catch (e) { r = { ok: false, msg: e.message }; }
+    if (r.ok) { ok++; if (id) _inboxMarkDone(id); } else fails.push(r.msg);
+  });
+  localStorage.removeItem(INBOX_PENDING_KEY);
+  try { localStorage.setItem('mylifeapp_inbox_last_v1', JSON.stringify({ at: Date.now(), ok, fails })); } catch (e) {}
+  if (ok) {
+    saveToStorage();
+    forceImmediateDriveSync();
+    try { refreshCurrentView(); } catch (e) {}
+  }
+  toast(ok ? `📥 ${ok} cambio${ok !== 1 ? 's' : ''} recibido${ok !== 1 ? 's' : ''}${fails.length ? ' · ' + fails.length + ' con error' : ''}` : `⚠️ Bandeja: ${fails[0] || 'sin órdenes'}`);
+}
+async function checkInbox() {
+  if (_inboxBusy) return;
+  if (typeof gAccessToken === 'undefined' || !gAccessToken) return;
+  _inboxBusy = true;
+  try {
+    const H = { 'Authorization': `Bearer ${gAccessToken}` };
+    // Órdenes ya tomadas que quedaron a medio aplicar (la app se cerró justo en ese momento)
+    const pend = localStorage.getItem(INBOX_PENDING_KEY);
+    if (pend) await _inboxProcess(pend);
+    const q = encodeURIComponent("name contains 'MyLifeApp_inbox_' and trashed=false and 'me' in owners");
+    const res = await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files?q=${q}&spaces=drive&pageSize=10&orderBy=createdTime&fields=files(id,name)`, { headers: H });
+    if (!res.ok) return;
+    const files = (await res.json()).files || [];
+    for (const f of files) {
+      // pequeña espera al azar: si PC y celular están abiertos a la vez, solo uno toma el archivo
+      await new Promise(r => setTimeout(r, Math.random() * 2500));
+      const m = await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${f.id}?fields=trashed`, { headers: H });
+      if (!m.ok || (await m.json()).trashed) continue;
+      const r = await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${f.id}?alt=media`, { headers: H });
+      if (!r.ok) continue;
+      const raw = await r.text();
+      // Se toma el archivo (a la papelera) ANTES de aplicarlo, y se guarda una copia por si la app se cierra
+      localStorage.setItem(INBOX_PENDING_KEY, raw);
+      const t = await fetchWithTimeout(`https://www.googleapis.com/drive/v3/files/${f.id}`, {
+        method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true })
+      });
+      if (!t.ok) { localStorage.removeItem(INBOX_PENDING_KEY); continue; }
+      await _inboxProcess(raw);
+    }
+  } catch (e) { console.warn('bandeja:', e); }
+  finally { _inboxBusy = false; }
+}
+
 function startAutoSync() {
   if (!gAutoSync) return;
   clearInterval(gSyncInterval);
   gSyncInterval = setInterval(() => {
     checkForRemoteChanges();
+    if ((++_inboxTick) % 2 === 0) checkInbox(); // bandeja de órdenes: cada ~10 s
   }, 5 * 1000); // cada 5 segundos
 }
 
