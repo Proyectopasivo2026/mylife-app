@@ -3328,6 +3328,7 @@ let sections = [
   { id: 11, name: 'Enlaces de WhatsApp',      emoji: '🔗' },
   { id: 12, name: 'Capital de Trabajo',       emoji: '🏦' },
   { id: 13, name: 'Emails Masivos',           emoji: '📧' },
+  { id: 14, name: 'Mercado Publico',          emoji: '🎖️' },
 ];
 let activeSection = 1;
 
@@ -3712,6 +3713,7 @@ function loadFromStorage() {
       { id: 11, name: 'Enlaces de WhatsApp',       emoji: '🔗' },
       { id: 12, name: 'Capital de Trabajo',        emoji: '🏦' },
       { id: 13, name: 'Emails Masivos',            emoji: '📧' },
+      { id: 14, name: 'Mercado Publico',           emoji: '🎖️' },
     ];
     let sectionsChanged = false;
     REQUIRED_SECTIONS.forEach(req => {
@@ -3922,8 +3924,154 @@ function touchDragEnd(e, srcIdx) {
   touchSrcIdx = null;
 }
 
+// ══════════ 🎖️ MERCADO PÚBLICO (sesión siempre iniciada) ══════════
+// PC (Electron): ventana embebida con sesión guardada + "mantener sesión activa" automático.
+// Celular/web: no se puede incrustar el sitio; se abre en el navegador (que guarda su propia sesión).
+const MP_URL = 'https://www.mercadopublico.cl/Portal/Modules/Menu/Menu.aspx';
+const MP_PARTITION = 'persist:mercadopublico';
+const MP_ID = 14;
+const MP_IS_ELECTRON = /Electron\//i.test(navigator.userAgent || '');
+let _mpWv = null, _mpKeep = true, _mpBuilt = false;
+
+// Se ejecuta DENTRO de la página de Mercado Público (misma lógica que el Visor)
+const MP_KEEPALIVE_JS = `(function(){
+  if (window.__mpKA) { window.__mpKA.on = %ON%; return; }
+  var st = window.__mpKA = { on: %ON%, clics: 0 };
+  var RX = /mantener\\s+sesi[oó]n\\s+activa/i;
+  function vis(el){ var r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width>0 && r.height>0 && s.visibility!=='hidden' && s.display!=='none'; }
+  function buscar(){
+    if (!st.on) return;
+    var c = document.querySelectorAll('button, a, input[type="button"], [role="button"]');
+    for (var i=0;i<c.length;i++){ var el=c[i]; var t=(el.innerText||el.value||el.textContent||'').trim();
+      if (RX.test(t) && vis(el)) { el.click(); st.clics++; return; } }
+  }
+  function actividad(){
+    if (!st.on) return;
+    var x = 100+Math.floor(Math.random()*200), y = 100+Math.floor(Math.random()*200);
+    ['mousemove','mousedown','mouseup','keydown','scroll'].forEach(function(t){
+      var ev = t.indexOf('mouse')===0 ? new MouseEvent(t,{bubbles:true,clientX:x,clientY:y}) : new Event(t,{bubbles:true});
+      document.dispatchEvent(ev);
+    });
+    if (/mercadopublico\\.cl$/i.test(location.hostname) && !/login|clavenica|claveunica/i.test(location.href)) {
+      fetch('/Portal/Modules/Menu/Menu.aspx',{credentials:'include',cache:'no-store'}).catch(function(){});
+    }
+  }
+  new MutationObserver(buscar).observe(document.documentElement,{childList:true,subtree:true,attributes:true});
+  setInterval(buscar,1000);
+  setInterval(actividad,4*60*1000);
+})();`;
+
+function mpEnsureHost() {
+  let host = document.getElementById('mpHost');
+  if (host) return host;
+  host = document.createElement('div');
+  host.id = 'mpHost';
+  host.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:40;display:flex;flex-direction:column;background:#0a0a0f;visibility:hidden;pointer-events:none;';
+  host.innerHTML = `
+    <div id="mpBar" style="display:flex;align-items:center;gap:6px;padding:6px 10px;background:#14141c;border-bottom:1px solid rgba(255,255,255,.08);flex-wrap:wrap;">
+      <button class="mp-btn" onclick="mpNav('back')" title="Atrás">◀</button>
+      <button class="mp-btn" onclick="mpNav('forward')" title="Adelante">▶</button>
+      <button class="mp-btn" onclick="mpNav('home')" title="Mi escritorio">🏠 Escritorio</button>
+      <button class="mp-btn" onclick="mpNav('reload')" title="Recargar">↻</button>
+      <button class="mp-btn" onclick="mpZoom(0.5)" title="Acercar">＋</button>
+      <button class="mp-btn" onclick="mpZoom(-0.5)" title="Alejar">－</button>
+      <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text2,#aaa);margin-left:6px;cursor:pointer;">
+        <input type="checkbox" id="mpKeepChk" checked onchange="mpSetKeep(this.checked)"> Mantener sesión activa
+      </label>
+      <span id="mpStatus" style="font-size:12px;color:var(--text3,#888);margin-left:auto;"></span>
+    </div>
+    <div id="mpWvWrap" style="flex:1;position:relative;min-height:0;"></div>`;
+  document.body.appendChild(host);
+  if (!document.getElementById('mpCss')) {
+    const st = document.createElement('style'); st.id = 'mpCss';
+    st.textContent = '.mp-btn{background:#1f1f2b;color:#e5e7eb;border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:6px 10px;font-size:13px;cursor:pointer;font-family:inherit}.mp-btn:hover{background:#2a2a3a}#mpWvWrap webview{position:absolute;inset:0;width:100%;height:100%;border:0}';
+    document.head.appendChild(st);
+  }
+  return host;
+}
+
+function mpBuild() {
+  if (_mpBuilt || !MP_IS_ELECTRON) return;
+  _mpBuilt = true;
+  mpEnsureHost();
+  const wrap = document.getElementById('mpWvWrap');
+  const wv = document.createElement('webview');
+  wv.setAttribute('partition', MP_PARTITION);
+  wv.setAttribute('webpreferences', 'backgroundThrottling=no');
+  wv.setAttribute('src', MP_URL);
+  wrap.appendChild(wv);
+  _mpWv = wv;
+  const inject = () => { try { wv.executeJavaScript(MP_KEEPALIVE_JS.replace(/%ON%/g, String(_mpKeep))).catch(() => {}); } catch (e) {} };
+  const estado = () => {
+    const el = document.getElementById('mpStatus'); if (!el) return;
+    let u = ''; try { u = wv.getURL(); } catch (e) {}
+    if (/claveunica|login/i.test(u)) el.textContent = '🔐 Inicia sesión una sola vez: quedará guardada';
+    else el.textContent = _mpKeep ? '🟢 Sesión guardada y activa' : '⚪ Mantener sesión: apagado';
+  };
+  wv.addEventListener('dom-ready', () => { inject(); estado(); });
+  wv.addEventListener('did-navigate', () => { inject(); estado(); });
+  wv.addEventListener('did-navigate-in-page', estado);
+  wv.addEventListener('did-fail-load', (e) => {
+    if (e && e.errorCode !== -3 && e.isMainFrame) { const el = document.getElementById('mpStatus'); if (el) el.textContent = '⚠️ Sin conexión: reintentando…'; setTimeout(() => { try { wv.reload(); } catch (x) {} }, 15000); }
+  });
+}
+
+function mpNav(a) {
+  if (!_mpWv) return;
+  try {
+    if (a === 'back' && _mpWv.canGoBack()) _mpWv.goBack();
+    else if (a === 'forward' && _mpWv.canGoForward()) _mpWv.goForward();
+    else if (a === 'home') _mpWv.loadURL(MP_URL);
+    else if (a === 'reload') _mpWv.reload();
+  } catch (e) {}
+}
+function mpZoom(d) {
+  if (!_mpWv) return;
+  try { const z = _mpWv.getZoomLevel(); _mpWv.setZoomLevel(Math.max(-3, Math.min(5, z + d))); } catch (e) {}
+}
+function mpSetKeep(v) {
+  _mpKeep = !!v;
+  try { if (_mpWv) _mpWv.executeJavaScript('if(window.__mpKA){window.__mpKA.on=' + _mpKeep + ';}').catch(() => {}); } catch (e) {}
+  const el = document.getElementById('mpStatus'); if (el) el.textContent = _mpKeep ? '🟢 Sesión guardada y activa' : '⚪ Mantener sesión: apagado';
+}
+
+// Llamada en cada cambio de sección: muestra u oculta la ventana (sigue viva por detrás)
+function mpOnSwitch(id) {
+  const host = document.getElementById('mpHost');
+  if (id !== MP_ID) {
+    if (host) { host.style.visibility = 'hidden'; host.style.pointerEvents = 'none'; host.style.zIndex = '-1'; }
+    return;
+  }
+  if (!MP_IS_ELECTRON) return;
+  mpBuild();
+  const h = mpEnsureHost();
+  const hdr = document.querySelector('.app-header');
+  h.style.top = (hdr ? hdr.getBoundingClientRect().bottom : 56) + 'px';
+  h.style.zIndex = '40'; h.style.visibility = 'visible'; h.style.pointerEvents = 'auto';
+}
+window.addEventListener('resize', () => { if (typeof activeSection !== 'undefined' && activeSection === MP_ID) mpOnSwitch(MP_ID); });
+
+function renderMercadoPublicoSection() {
+  const c = document.getElementById('weeksContainer');
+  if (MP_IS_ELECTRON) { c.innerHTML = ''; mpOnSwitch(MP_ID); return; }
+  c.innerHTML = `
+    <div style="max-width:520px;margin:30px auto;padding:20px;text-align:center;">
+      <div style="font-size:54px;">🎖️</div>
+      <h3 style="margin:10px 0 6px;">Mercado Público</h3>
+      <p style="color:var(--text3);font-size:14px;line-height:1.5;">
+        En el celular el sitio no se puede incrustar dentro de la app.
+        Se abre en tu navegador, que mantiene tu sesión guardada.
+        La sesión siempre iniciada y automática funciona en la <strong>app del computador</strong>.
+      </p>
+      <button class="income-add-btn" style="margin-top:14px;" onclick="window.open('${MP_URL}','_blank')">🎖️ Abrir Mercado Público</button>
+    </div>`;
+}
+// En el PC, precarga la ventana en segundo plano para que la sesión esté lista y activa desde que abres la app
+if (MP_IS_ELECTRON) setTimeout(() => { try { mpBuild(); } catch (e) {} }, 4000);
+
 function switchSection(id) {
   activeSection = id;
+  try { mpOnSwitch(id); } catch (e) {}
   saveToStorage();
   const s = sections.find(x => x.id === id);
   document.getElementById('currentSectionTitle').textContent = s.name;
@@ -3982,6 +4130,11 @@ function switchSection(id) {
     document.getElementById('viewControls').style.display = 'none';
     document.getElementById('monthLabel').textContent = '';
     renderEmailsMasivosSection();
+  } else if (id === 14) {
+    document.getElementById('statsGrid').innerHTML = '';
+    document.getElementById('viewControls').style.display = 'none';
+    document.getElementById('monthLabel').textContent = '';
+    renderMercadoPublicoSection();
   } else {
     document.getElementById('statsGrid').innerHTML = '';
     document.getElementById('viewControls').style.display = 'none';
