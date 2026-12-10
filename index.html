@@ -6365,6 +6365,30 @@ function _ajusteLeer(p) {
   if (!n || n <= 0) { toast('⚠️ Ingresá un monto válido'); inp.focus(); return null; }
   return { n, desc: desc ? desc.value.trim() : '' };
 }
+const IVAADJ_KEY = 'mylifeapp_ivaadj_v1';
+function ivaAdjId(e) { return 'ts:' + (e && e.ts) + '|' + (e && e.amount) + '|' + ((e && e.date) || ''); }
+// Une dos copias de los ajustes de IVA: nunca se pierde un movimiento; los borrados se recuerdan en __del
+function mergeIvaAdj(aStr, bStr) {
+  let a = {}, b = {};
+  try { a = JSON.parse(aStr || '{}') || {}; } catch (e) {}
+  try { b = JSON.parse(bStr || '{}') || {}; } catch (e) {}
+  if (Array.isArray(a) || typeof a !== 'object') a = {};
+  if (Array.isArray(b) || typeof b !== 'object') b = {};
+  const del = new Set([...(Array.isArray(a.__del) ? a.__del : []), ...(Array.isArray(b.__del) ? b.__del : [])]);
+  const out = {};
+  new Set([...Object.keys(a), ...Object.keys(b)]).forEach(m => {
+    if (m === '__del') return;
+    const seen = new Set(), list = [];
+    [a[m], b[m]].forEach(arr => (Array.isArray(arr) ? arr : []).forEach(e => {
+      const id = ivaAdjId(e);
+      if (del.has(id) || seen.has(id)) return;
+      seen.add(id); list.push(e);
+    }));
+    if (list.length) out[m] = list;
+  });
+  if (del.size) out.__del = Array.from(del).slice(-500);
+  return JSON.stringify(out);
+}
 function ivaAdjAdd(sign) {
   const r = _ajusteLeer('ivaAdj'); if (!r) return;
   const iso = getViewedISO(), key = iso.slice(0, 7);
@@ -6375,6 +6399,8 @@ function ivaAdjAdd(sign) {
 }
 function ivaAdjDelete(key, index) {
   if (!Array.isArray(ivaAdjData[key]) || index < 0) return;
+  const _gone = ivaAdjData[key][index];
+  if (_gone) { if (!Array.isArray(ivaAdjData.__del)) ivaAdjData.__del = []; ivaAdjData.__del.push(ivaAdjId(_gone)); }
   ivaAdjData[key].splice(index, 1);
   if (!ivaAdjData[key].length) delete ivaAdjData[key];
   saveToStorage(); forceImmediateDriveSync(); renderIncomeSection('skip');
@@ -10315,6 +10341,12 @@ function unpackAllDataFromDrive(packed) {
   ALL_STORAGE_KEYS.forEach(k => {
     if (packed[k] === undefined) return;
 
+    if (k === 'mylifeapp_ivaadj_v1') {
+      try { localStorage.setItem(k, mergeIvaAdj(localStorage.getItem(k), packed[k])); }
+      catch (e) { localStorage.setItem(k, packed[k]); }
+      return;
+    }
+
     if (k === NOTIF_KEY) {
       // Este key es un "set" de seguimientos omitidos que solo debe
       // CRECER — nunca perder entradas. Si lo sobrescribiéramos como al
@@ -10592,6 +10624,7 @@ function mergeSyncData(local, remote, base) {
     if (l === undefined) { out[k] = r; return; }
     if (r === undefined) { out[k] = l; return; }
     if (l === r) { out[k] = l; return; }
+    if (k === 'mylifeapp_ivaadj_v1') { out[k] = mergeIvaAdj(l, r); return; }
     const b = base ? base[k] : undefined;
     if (b !== undefined) {
       if (hashSyncStr(String(l)) === b) { out[k] = r; return; } // yo no toqué esta sección: gana lo de Drive
@@ -10696,8 +10729,11 @@ async function saveAllDataToDrive() {
 
     const resData = await res.json().catch(() => null);
     if (resData?.modifiedTime) _lastKnownDriveModifiedTime = resData.modifiedTime;
-    clearPendingSync(); // confirmado: ya no hay nada local sin subir
-    saveSyncBase(packed); // este dispositivo y Drive quedaron iguales
+    // Si mientras se subía hubo otro cambio local, sigue pendiente (no se pisa con Drive)
+    let _changedDuring = false;
+    try { _changedDuring = JSON.stringify(packAllDataForDrive()) !== fileContent; } catch (e) {}
+    if (_changedDuring) { markPendingSync(); scheduleDriveSyncDebounced(); }
+    else { clearPendingSync(); saveSyncBase(packed); } // este dispositivo y Drive quedaron iguales
     console.log('✅ Datos guardados en Drive correctamente:', fileContent.length, 'bytes');
 
     // Además del archivo principal (que se sobrescribe siempre), guardamos
