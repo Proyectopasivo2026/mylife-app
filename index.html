@@ -3329,6 +3329,7 @@ let sections = [
   { id: 12, name: 'Capital de Trabajo',       emoji: '🏦' },
   { id: 13, name: 'Emails Masivos',           emoji: '📧' },
   { id: 14, name: 'Mercado Publico',          emoji: '🎖️' },
+  { id: 15, name: 'Descarga de videos',        emoji: '📥' },
 ];
 let activeSection = 1;
 
@@ -3714,6 +3715,7 @@ function loadFromStorage() {
       { id: 12, name: 'Capital de Trabajo',        emoji: '🏦' },
       { id: 13, name: 'Emails Masivos',            emoji: '📧' },
       { id: 14, name: 'Mercado Publico',           emoji: '🎖️' },
+      { id: 15, name: 'Descarga de videos',        emoji: '📥' },
     ];
     let sectionsChanged = false;
     REQUIRED_SECTIONS.forEach(req => {
@@ -4085,6 +4087,155 @@ function mpAbrirAndroid() {
 // En el PC, precarga la ventana en segundo plano para que la sesión esté lista y activa desde que abres la app
 if (MP_IS_ELECTRON) setTimeout(() => { try { mpBuild(); } catch (e) {} }, 4000);
 
+// ══ 📥 Descarga de videos (Instagram / Facebook) ══
+const VDL_ID = 15;
+const VDL_API = 'http://127.0.0.1:47862';
+const VDL_KEY = 'mylifeapp_vdl_prefs_v1';
+let _vdlJob = null, _vdlTimer = null, _vdlLista = [];
+function vdlPrefs() { try { return JSON.parse(localStorage.getItem(VDL_KEY) || '{}') || {}; } catch (e) { return {}; } }
+function vdlSetPref(k, v) { const p = vdlPrefs(); p[k] = v; try { localStorage.setItem(VDL_KEY, JSON.stringify(p)); } catch (e) {} }
+function vdlLimpiarLink(u) {
+  u = String(u || '').trim();
+  const m = u.match(/https?:\/\/[^\s]+/); if (m) u = m[0];
+  return u;
+}
+function vdlLinkValido(u) { return /^https?:\/\/([\w-]+\.)*(instagram\.com|instagr\.am|facebook\.com|fb\.watch|fb\.com)\//i.test(u); }
+function vdlEsc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+function renderDescargaVideosSection() {
+  const c = document.getElementById('weeksContainer');
+  const esAndroid = /Android/i.test(navigator.userAgent || '');
+  const pref = vdlPrefs();
+  const cajaLink = `
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
+      <input id="vdlLink" type="url" inputmode="url" placeholder="Pega aquí el enlace de Instagram o Facebook"
+        style="flex:1;min-width:220px;padding:12px;border-radius:10px;border:1px solid var(--border,#2a2a3a);background:var(--surface2,#1a1a24);color:var(--text,#fff);font-size:14px;">
+      <button class="income-add-btn" style="margin:0;" onclick="vdlPegar()">📋 Pegar</button>
+    </div>`;
+  if (MP_IS_ELECTRON) {
+    c.innerHTML = `
+    <div style="max-width:640px;margin:20px auto;padding:16px;">
+      <div style="text-align:center;font-size:48px;">📥</div>
+      <h3 style="text-align:center;margin:8px 0 4px;">Descarga de videos</h3>
+      <p style="text-align:center;color:var(--text3);font-size:13px;line-height:1.5;">Reels y publicaciones de Instagram · videos y reels de Facebook · máxima calidad (MP4)</p>
+      ${cajaLink}
+      <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        <label style="font-size:12px;color:var(--text3);">Sesión del navegador (solo si pide login):</label>
+        <select id="vdlCookies" onchange="vdlSetPref('cookies',this.value)" style="padding:8px;border-radius:8px;background:var(--surface2,#1a1a24);color:var(--text,#fff);border:1px solid var(--border,#2a2a3a);">
+          ${[['', 'Ninguna'], ['chrome', 'Chrome'], ['edge', 'Edge'], ['firefox', 'Firefox'], ['brave', 'Brave']].map(o => `<option value="${o[0]}" ${pref.cookies === o[0] ? 'selected' : ''}>${o[1]}</option>`).join('')}
+        </select>
+      </div>
+      <button id="vdlBtn" class="income-add-btn" style="margin-top:14px;width:100%;" onclick="vdlIniciarPC()">⬇️ Descargar en máxima calidad</button>
+      <div id="vdlEstado" style="margin-top:14px;font-size:13px;color:var(--text3);min-height:20px;"></div>
+      <div id="vdlBarra" style="display:none;height:8px;border-radius:6px;background:var(--surface2,#1a1a24);overflow:hidden;margin-top:6px;"><div id="vdlBarraIn" style="height:100%;width:0;background:#4ade80;transition:width .3s;"></div></div>
+      <div id="vdlLista" style="margin-top:16px;"></div>
+      <p style="font-size:11px;color:var(--text3);margin-top:18px;line-height:1.5;">Úsalo solo con contenido propio o con permiso de su autor. Se guarda en Descargas › MylifeApp Videos. La primera vez se instalan solos yt-dlp y ffmpeg (~150 MB).</p>
+    </div>`;
+    vdlPintarLista();
+    vdlRevisarServidor();
+    return;
+  }
+  if (esAndroid) {
+    c.innerHTML = `
+    <div style="max-width:520px;margin:20px auto;padding:16px;">
+      <div style="text-align:center;font-size:48px;">📥</div>
+      <h3 style="text-align:center;margin:8px 0 4px;">Descarga de videos</h3>
+      <p style="text-align:center;color:var(--text3);font-size:13px;line-height:1.5;">Reels y publicaciones de Instagram · videos y reels de Facebook. Se descarga con la sesión guardada dentro de la app MylifeApp.</p>
+      ${cajaLink}
+      <button class="income-add-btn" style="margin-top:14px;width:100%;" onclick="vdlAbrirAndroid()">⬇️ Descargar en el celular</button>
+      <p style="font-size:11px;color:var(--text3);margin-top:16px;line-height:1.5;">La primera vez inicia sesión en Instagram/Facebook dentro de la pantalla que se abre (queda guardada). Usa solo contenido propio o con permiso. Los videos quedan en Descargas › MylifeApp Videos.</p>
+    </div>`;
+    return;
+  }
+  c.innerHTML = `<div style="max-width:520px;margin:30px auto;padding:20px;text-align:center;">
+    <div style="font-size:54px;">📥</div><h3>Descarga de videos</h3>
+    <p style="color:var(--text3);font-size:14px;line-height:1.5;">Esta sección funciona en la app del computador (con yt-dlp) y en la app de Android. Desde el navegador no es posible por restricciones de Instagram/Facebook.</p></div>`;
+}
+function vdlPegar() {
+  const el = document.getElementById('vdlLink'); if (!el) return;
+  if (navigator.clipboard && navigator.clipboard.readText) {
+    navigator.clipboard.readText().then(t => { el.value = vdlLimpiarLink(t); }).catch(() => el.focus());
+  } else el.focus();
+}
+function vdlAbrirAndroid() {
+  const u = vdlLimpiarLink((document.getElementById('vdlLink') || {}).value);
+  if (!vdlLinkValido(u)) { alert('Pega un enlace válido de Instagram o Facebook'); return; }
+  window.location.href = 'intent://videos?u=' + encodeURIComponent(u) + '#Intent;scheme=mylifeauto;package=cl.proyectopasivo.autoseguimiento;S.browser_fallback_url=' + encodeURIComponent(u) + ';end';
+}
+function vdlEstado(txt, pct) {
+  const e = document.getElementById('vdlEstado'); if (e) e.textContent = txt || '';
+  const b = document.getElementById('vdlBarra'), bi = document.getElementById('vdlBarraIn');
+  if (b && bi) { if (pct === undefined || pct === null) b.style.display = 'none'; else { b.style.display = 'block'; bi.style.width = Math.max(2, pct) + '%'; } }
+}
+async function vdlRevisarServidor() {
+  try { const r = await fetch(VDL_API + '/status'); const j = await r.json(); if (j && j.ok) { vdlEstado(j.ytdlp && j.ffmpeg ? 'Listo para descargar ✅' : 'Listo. La primera descarga instalará los componentes (solo una vez).'); return; } } catch (e) {}
+  vdlEstado('⚠️ El módulo de descargas no responde. Actualiza main.js en la carpeta del programa y reinicia la app (ver instrucciones).');
+}
+async function vdlIniciarPC() {
+  const u = vdlLimpiarLink((document.getElementById('vdlLink') || {}).value);
+  if (!vdlLinkValido(u)) { vdlEstado('Pega un enlace válido de Instagram o Facebook'); return; }
+  const btn = document.getElementById('vdlBtn'); if (btn) btn.disabled = true;
+  vdlEstado('Iniciando…', 2);
+  try {
+    const r = await fetch(VDL_API + '/dl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url: u, cookies: (document.getElementById('vdlCookies') || {}).value || '' }) });
+    const j = await r.json();
+    if (!j.job) throw new Error(j.error || 'No se pudo iniciar');
+    _vdlJob = { id: j.job, url: u };
+    clearInterval(_vdlTimer);
+    _vdlTimer = setInterval(vdlSeguir, 1000);
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    vdlEstado('⚠️ ' + (e.message === 'Failed to fetch' ? 'El módulo de descargas no responde (falta actualizar main.js y reiniciar la app).' : e.message));
+  }
+}
+async function vdlSeguir() {
+  if (!_vdlJob) return;
+  try {
+    const r = await fetch(VDL_API + '/job?id=' + encodeURIComponent(_vdlJob.id)); const j = await r.json();
+    const btn = document.getElementById('vdlBtn');
+    if (j.state === 'done') {
+      clearInterval(_vdlTimer);
+      vdlEstado('✅ Descargado', 100);
+      (j.files || []).forEach(f => _vdlLista.unshift({ job: _vdlJob.id, path: f, name: f.split(/[\\/]/).pop(), drive: false }));
+      _vdlLista = _vdlLista.slice(0, 15); _vdlJob = null;
+      if (btn) btn.disabled = false;
+      vdlPintarLista();
+    } else if (j.state === 'error') {
+      clearInterval(_vdlTimer); _vdlJob = null; if (btn) btn.disabled = false;
+      vdlEstado('⚠️ ' + (j.msg || 'No se pudo descargar'));
+    } else {
+      vdlEstado((j.msg || 'Trabajando…') + (j.pct ? ' ' + j.pct + '%' : ''), j.pct || 3);
+    }
+  } catch (e) { /* reintenta al siguiente tick */ }
+}
+function vdlPintarLista() {
+  const el = document.getElementById('vdlLista'); if (!el) return;
+  if (!_vdlLista.length) { el.innerHTML = ''; return; }
+  el.innerHTML = '<div style="font-size:12px;color:var(--text3);margin-bottom:6px;">Descargados en esta sesión</div>' + _vdlLista.map((f, i) => `
+    <div style="display:flex;gap:8px;align-items:center;padding:10px;border:1px solid var(--border,#2a2a3a);border-radius:10px;margin-bottom:6px;flex-wrap:wrap;">
+      <div style="flex:1;min-width:140px;font-size:13px;word-break:break-all;">🎬 ${vdlEsc(f.name)}</div>
+      <button class="income-add-btn" style="margin:0;padding:6px 10px;font-size:12px;" onclick="vdlAbrirCarpeta(${i})">📂 Mostrar</button>
+      <button class="income-add-btn" style="margin:0;padding:6px 10px;font-size:12px;" ${f.drive ? 'disabled' : ''} onclick="vdlSubirDrive(${i})">${f.drive ? '☁️ Subido' : '☁️ A mi Drive'}</button>
+    </div>`).join('');
+}
+function vdlAbrirCarpeta(i) {
+  const f = _vdlLista[i]; if (!f) return;
+  fetch(VDL_API + '/open', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: f.name }) }).catch(() => {});
+}
+async function vdlSubirDrive(i) {
+  const f = _vdlLista[i]; if (!f) return;
+  if (typeof gAccessToken === 'undefined' || !gAccessToken) { vdlEstado('Inicia sesión con Google para subir a Drive'); return; }
+  try { if (typeof ensureValidToken === 'function') await ensureValidToken(); } catch (e) {}
+  vdlEstado('Subiendo a tu Drive… (puede tardar)', 50);
+  try {
+    const r = await fetch(VDL_API + '/upload', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ job: f.job, token: gAccessToken }) });
+    const j = await r.json();
+    if (!j.files) throw new Error(j.error || 'No se pudo subir');
+    _vdlLista.forEach(x => { if (x.job === f.job) x.drive = true; });
+    vdlEstado('✅ Subido a tu Google Drive', 100); vdlPintarLista();
+  } catch (e) { vdlEstado('⚠️ ' + e.message); }
+}
+
 function switchSection(id) {
   activeSection = id;
   try { mpOnSwitch(id); } catch (e) {}
@@ -4151,6 +4302,11 @@ function switchSection(id) {
     document.getElementById('viewControls').style.display = 'none';
     document.getElementById('monthLabel').textContent = '';
     renderMercadoPublicoSection();
+  } else if (id === 15) {
+    document.getElementById('statsGrid').innerHTML = '';
+    document.getElementById('viewControls').style.display = 'none';
+    document.getElementById('monthLabel').textContent = '';
+    renderDescargaVideosSection();
   } else {
     document.getElementById('statsGrid').innerHTML = '';
     document.getElementById('viewControls').style.display = 'none';
