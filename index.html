@@ -4054,17 +4054,27 @@ window.addEventListener('resize', () => { if (typeof activeSection !== 'undefine
 function renderMercadoPublicoSection() {
   const c = document.getElementById('weeksContainer');
   if (MP_IS_ELECTRON) { c.innerHTML = ''; mpOnSwitch(MP_ID); return; }
+  const esAndroid = /Android/i.test(navigator.userAgent || '');
   c.innerHTML = `
     <div style="max-width:520px;margin:30px auto;padding:20px;text-align:center;">
       <div style="font-size:54px;">🎖️</div>
       <h3 style="margin:10px 0 6px;">Mercado Público</h3>
       <p style="color:var(--text3);font-size:14px;line-height:1.5;">
-        En el celular el sitio no se puede incrustar dentro de la app.
-        Se abre en tu navegador, que mantiene tu sesión guardada.
-        La sesión siempre iniciada y automática funciona en la <strong>app del computador</strong>.
+        ${esAndroid
+          ? 'Se abre dentro de la app MylifeApp con tu sesión guardada: inicias sesión una sola vez y después entras directo.'
+          : 'La sesión siempre iniciada funciona en la app del computador y en la app de Android.'}
       </p>
-      <button class="income-add-btn" style="margin-top:14px;" onclick="window.open('${MP_URL}','_blank')">🎖️ Abrir Mercado Público</button>
+      <button class="income-add-btn" style="margin-top:14px;" onclick="mpAbrirAndroid()">🎖️ Abrir Mercado Público</button>
     </div>`;
+}
+// En Android abre la pantalla propia de la APK (sesión guardada); si la APK no la tiene, abre el sitio normal
+function mpAbrirAndroid() {
+  if (/Android/i.test(navigator.userAgent || '')) {
+    const fb = encodeURIComponent(MP_URL);
+    window.location.href = 'intent://mercadopublico#Intent;scheme=mylifeauto;package=cl.proyectopasivo.autoseguimiento;S.browser_fallback_url=' + fb + ';end';
+  } else {
+    window.open(MP_URL, '_blank');
+  }
 }
 // En el PC, precarga la ventana en segundo plano para que la sesión esté lista y activa desde que abres la app
 if (MP_IS_ELECTRON) setTimeout(() => { try { mpBuild(); } catch (e) {} }, 4000);
