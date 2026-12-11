@@ -4051,6 +4051,9 @@ function mpOnSwitch(id) {
 }
 window.addEventListener('resize', () => { if (typeof activeSection !== 'undefined' && activeSection === MP_ID) mpOnSwitch(MP_ID); });
 
+let _mpLastTap = 0;
+document.addEventListener('click', () => { _mpLastTap = Date.now(); }, true);
+document.addEventListener('touchend', () => { _mpLastTap = Date.now(); }, true);
 function renderMercadoPublicoSection() {
   const c = document.getElementById('weeksContainer');
   if (MP_IS_ELECTRON) { c.innerHTML = ''; mpOnSwitch(MP_ID); return; }
@@ -4066,6 +4069,8 @@ function renderMercadoPublicoSection() {
       </p>
       <button class="income-add-btn" style="margin-top:14px;" onclick="mpAbrirAndroid()">🎖️ Abrir Mercado Público</button>
     </div>`;
+  // En Android se abre solo al entrar a la sección (si vino de un toque tuyo)
+  if (esAndroid && Date.now() - _mpLastTap < 1500) mpAbrirAndroid();
 }
 // En Android abre la pantalla propia de la APK (sesión guardada); si la APK no la tiene, abre el sitio normal
 function mpAbrirAndroid() {
