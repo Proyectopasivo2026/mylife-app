@@ -4082,24 +4082,6 @@ function mpAbrirAndroid() {
   }
 }
 
-// ── Actualización obligatoria en Android: al tocar la pantalla (y cada 10 min como máximo) la APK revisa si hay versión nueva ──
-(function () {
-  try {
-    if (!/Android/i.test(navigator.userAgent || '') || /Electron\//i.test(navigator.userAgent || '')) return;
-    const K = 'mylifeapp_updchk_v1';
-    function go() {
-      try {
-        const last = parseInt(localStorage.getItem(K) || '0', 10) || 0;
-        if (Date.now() - last < 10 * 60 * 1000) return;
-        localStorage.setItem(K, String(Date.now()));
-        window.location.href = 'intent://update#Intent;scheme=mylifeauto;package=cl.proyectopasivo.autoseguimiento;S.browser_fallback_url=' + encodeURIComponent(location.href) + ';end';
-      } catch (e) {}
-    }
-    function armar() { document.addEventListener('touchend', go, { once: true, passive: true }); }
-    armar();
-    document.addEventListener('visibilitychange', () => { if (!document.hidden) armar(); });
-  } catch (e) {}
-})();
 // En el PC, precarga la ventana en segundo plano para que la sesión esté lista y activa desde que abres la app
 if (MP_IS_ELECTRON) setTimeout(() => { try { mpBuild(); } catch (e) {} }, 4000);
 
