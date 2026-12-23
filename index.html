@@ -2122,6 +2122,12 @@
     border-radius: 20px; font-size: 9.5px; font-weight: 700;
   }
   .income-src-badge.recompra  { background: rgba(167,139,250,0.16); color: #c4b5fd; }
+  .inc-client-box { margin: 10px 0 4px; padding: 10px; border-radius: 14px; border: 1px dashed rgba(124,106,247,0.35); background: rgba(124,106,247,0.05); }
+  .inc-client-hint { font-size: 12px; font-weight: 600; margin-top: 6px; line-height: 1.35; min-height: 0; }
+  .inc-client-hint.ok   { color: #6ee7b7; }
+  .inc-client-hint.warn { color: #fbbf24; }
+  .inc-client-hint.err  { color: #f87171; }
+  .inc-client-hint.new  { color: #93c5fd; }
   .income-src-badge.publicidad{ background: rgba(52,211,153,0.14); color: #6ee7b7; }
 
   .income-add-box {
@@ -4099,7 +4105,7 @@ function vdlLimpiarLink(u) {
   const m = u.match(/https?:\/\/[^\s]+/); if (m) u = m[0];
   return u;
 }
-function vdlLinkValido(u) { return /^https?:\/\/([\w-]+\.)*(instagram\.com|instagr\.am|facebook\.com|fb\.watch|fb\.com)\//i.test(u); }
+function vdlLinkValido(u) { return /^https?:\/\/([\w-]+\.)*(instagram\.com|instagr\.am|facebook\.com|fb\.watch|fb\.com|tiktok\.com)\//i.test(u); }
 function vdlEsc(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 function renderDescargaVideosSection() {
@@ -4108,7 +4114,7 @@ function renderDescargaVideosSection() {
   const pref = vdlPrefs();
   const cajaLink = `
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:14px;">
-      <input id="vdlLink" type="url" inputmode="url" placeholder="Pega aquí el enlace de Instagram o Facebook"
+      <input id="vdlLink" type="url" inputmode="url" placeholder="Pega aquí el enlace de Instagram, Facebook o TikTok"
         style="flex:1;min-width:220px;padding:12px;border-radius:10px;border:1px solid var(--border,#2a2a3a);background:var(--surface2,#1a1a24);color:var(--text,#fff);font-size:14px;">
       <button class="income-add-btn" style="margin:0;" onclick="vdlPegar()">📋 Pegar</button>
     </div>`;
@@ -4159,7 +4165,7 @@ function vdlPegar() {
 }
 function vdlAbrirAndroid() {
   const u = vdlLimpiarLink((document.getElementById('vdlLink') || {}).value);
-  if (!vdlLinkValido(u)) { alert('Pega un enlace válido de Instagram o Facebook'); return; }
+  if (!vdlLinkValido(u)) { alert('Pega un enlace válido de Instagram, Facebook o TikTok'); return; }
   window.location.href = 'intent://videos?u=' + encodeURIComponent(u) + '#Intent;scheme=mylifeauto;package=cl.proyectopasivo.autoseguimiento;S.browser_fallback_url=' + encodeURIComponent(u) + ';end';
 }
 function vdlEstado(txt, pct) {
@@ -4173,7 +4179,7 @@ async function vdlRevisarServidor() {
 }
 async function vdlIniciarPC() {
   const u = vdlLimpiarLink((document.getElementById('vdlLink') || {}).value);
-  if (!vdlLinkValido(u)) { vdlEstado('Pega un enlace válido de Instagram o Facebook'); return; }
+  if (!vdlLinkValido(u)) { vdlEstado('Pega un enlace válido de Instagram, Facebook o TikTok'); return; }
   const btn = document.getElementById('vdlBtn'); if (btn) btn.disabled = true;
   vdlEstado('Iniciando…', 2);
   try {
@@ -5196,6 +5202,11 @@ function buildClientCard(c) {
           <span class="purchase-row-sep">—</span>
           <span class="purchase-row-value">${p.software}</span>
         </div>` : ''}
+        ${p.orderId ? `<div class="purchase-row">
+          <span class="purchase-row-label">🧾 ID de pedido</span>
+          <span class="purchase-row-sep">—</span>
+          <span class="purchase-row-value">${p.orderId}</span>
+        </div>` : ''}
         <div class="purchase-row">
           <span class="purchase-row-label">💵 Valor total</span>
           <span class="purchase-row-sep">—</span>
@@ -5627,7 +5638,9 @@ function saveEditPurchase() {
   if (idx === -1) return;
   const newPrice = parseChileanNumber(document.getElementById('editPurchasePrice').value);
   if (!newPrice) { toast('⚠️ Ingresa el precio'); return; }
+  const _oldP = c.purchases[idx];
   c.purchases[idx] = {
+    orderId: _oldP.orderId, saleTs: _oldP.saleTs,
     date:    document.getElementById('editPurchaseDate').value,
     software:document.getElementById('editPurchaseSoftware').value.trim(),
     price:   newPrice,
@@ -5672,6 +5685,8 @@ function saveNewClient() {
     toast('⚠️ Ingresa un número de teléfono válido');
     return;
   }
+  const _dupC = findClientByPhone(phone);
+  if (_dupC) { toast('⛔ Ese número ya pertenece a ' + _dupC.name); return; }
   const desc = document.getElementById('clientDesc').value.trim();
   const newClientId = 'c' + Date.now();
   clients.push({ id: newClientId, name, phone, desc, purchases: [] });
@@ -5750,7 +5765,9 @@ function savePurchase() {
     const renewal  = document.getElementById('purchaseRenewal').value;
     const desc     = document.getElementById('purchaseDesc').value.trim();
     const date     = document.getElementById('purchaseDate').value;
-    c.purchases.push({ date, software, price, qty, renewal, desc });
+    const _k = phoneKey(c.phone);
+    const _oid = _k.length >= 8 ? nextOrderId(c, _k) : undefined;
+    c.purchases.push({ date, software, price, qty, renewal, desc, orderId: _oid });
     saveToStorage();
     forceImmediateDriveSync();
     closeModal('addPurchaseModal');
@@ -6282,6 +6299,8 @@ function setIncomeSource(src) {
   const campRow = document.getElementById('incomeCampaignRow');
   if (campRow) campRow.style.display = (src === 'publicidad') ? 'flex' : 'none';
   if (src !== 'publicidad') selectedCampaignId = null;
+  _incClientError = '';
+  incClientRefreshHint();
 }
 
 function getViewedISO() {
@@ -7014,6 +7033,18 @@ function renderIncomeSection(closeKeyboard) {
         `).join('')}
         <button class="src-manage-btn" onclick="openSourceModal()" title="Gestionar orígenes">＋</button>
       </div>
+      <div class="inc-client-box">
+        <input class="expense-desc-input" id="incClientName" type="text" list="incClientNames"
+          autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next"
+          placeholder="👤 Nombre del cliente" value="${incEsc(incClientDraft.name)}"
+          oninput="incClientDraft.name=this.value;incClientRefreshHint()" onchange="incClientNameChanged()">
+        <datalist id="incClientNames">${clients.map(c => `<option value="${incEsc(c.name)}"></option>`).join('')}</datalist>
+        <input class="expense-desc-input" id="incClientPhone" type="tel" inputmode="tel"
+          autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next"
+          placeholder="📞 Teléfono (+569 1234 5678)" value="${incEsc(incClientDraft.phone)}" style="margin-top:8px;"
+          oninput="incClientDraft.phone=this.value;incClientRefreshHint()">
+        <div class="inc-client-hint" id="incClientHint"></div>
+      </div>
       <div class="income-input-row">
         <span class="income-currency">$</span>
         <input class="income-input" id="incomeAmount" type="text" inputmode="numeric"
@@ -7022,7 +7053,7 @@ function renderIncomeSection(closeKeyboard) {
       </div>
       <input class="expense-desc-input" id="incomeDesc" type="text"
         autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="done"
-        placeholder="📝 Descripción (opcional)"
+        placeholder="📝 Producto (ej: AutoCAD 1 año)"
         onkeydown="incomeEnter(event)">
       <button class="income-add-btn" onclick="addIncome()">＋ Agregar venta</button>
     </div>
@@ -7044,6 +7075,8 @@ function renderIncomeSection(closeKeyboard) {
                   ${e.source ? `<span class="income-src-badge ${e.source}">${sourceLabel(e.source)}</span>` : ''}
                   ${getCampaignName(e.campaignId) ? `<span class="campaign-badge">🎯 ${getCampaignName(e.campaignId)}</span>` : ''}
                   ${getSellerName(e.sellerId) ? `<span class="seller-badge">👤 ${getSellerName(e.sellerId)}</span>` : ''}
+                  ${e.clientName ? `<span class="seller-badge">🧑 ${incEsc(e.clientName)}</span>` : ''}
+                  ${e.orderId ? `<span class="campaign-badge">🧾 ${incEsc(e.orderId)}</span>` : ''}
                 </div>
               </div>
               <div style="display:flex;align-items:center;gap:2px;flex-shrink:0;">
@@ -7065,6 +7098,7 @@ function renderIncomeSection(closeKeyboard) {
     ${remanenteCardHtml(viewedISO)}
   `;
   distribRefreshNumbers();
+  incClientRefreshHint();
 
   setTimeout(() => {
     const inp = document.getElementById('incomeAmount');
@@ -7107,6 +7141,118 @@ function incomeEnter(e) {
 }
 let _lastIncomeAddAt = 0;
 
+// ════════════════════════════════════════════════════════════
+// CLIENTE EN CADA VENTA (nombre + teléfono = ID único del cliente)
+// ════════════════════════════════════════════════════════════
+let incClientDraft = { name: '', phone: '' };
+
+function incEsc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+// Número "canónico": solo dígitos. +569…, 569… y 9… (celular chileno) quedan iguales,
+// con o sin espacios, guiones o paréntesis.
+function phoneKey(raw) {
+  let d = String(raw || '').replace(/\D/g, '');
+  if (!d) return '';
+  d = d.replace(/^00/, '');
+  if (/^09\d{8}$/.test(d)) d = d.slice(1);
+  if (/^9\d{8}$/.test(d)) d = '56' + d;
+  return d;
+}
+
+function findClientByPhone(raw) {
+  const key = phoneKey(raw);
+  if (key.length < 8) return null;
+  return clients.find(c => phoneKey(c.phone) === key) || null;
+}
+
+function findClientsByName(name) {
+  const n = normalizeSearchText(name).trim();
+  if (!n) return [];
+  return clients.filter(c => normalizeSearchText(c.name).trim() === n);
+}
+
+// ID de pedido ligado al teléfono: PED-<teléfono>-<nº de pedido del cliente>
+function nextOrderId(client, key) {
+  let n = (client.purchases || []).length + 1;
+  let id;
+  do { id = 'PED-' + key + '-' + n; n++; } while ((client.purchases || []).some(p => p.orderId === id));
+  return id;
+}
+
+// Revisa el cliente de la venta. Devuelve {ok:true,...} o {ok:false,msg,focus?}
+function incomeClientCheck(name, phoneRaw, source) {
+  if (!name && !phoneRaw) {
+    if (source === 'licitaciones') return { ok: true, none: true };   // organismos públicos: cliente opcional
+    return { ok: false, msg: '⚠️ Ingresa el nombre y el teléfono del cliente', focus: 'incClientName' };
+  }
+  if (!name) return { ok: false, msg: '⚠️ Falta el nombre del cliente', focus: 'incClientName' };
+  const key = phoneKey(phoneRaw);
+  if (key.length < 10) return { ok: false, msg: '⚠️ Teléfono inválido. Ej: +56 9 1234 5678', focus: 'incClientPhone' };
+  const found = clients.find(c => phoneKey(c.phone) === key);
+  if (found) {
+    if (source !== 'recompra') {
+      return { ok: false, msg: `⛔ ${found.name} ya está registrado con ese número (${found.purchases.length} pedido${found.purchases.length !== 1 ? 's' : ''}). Si es otra compra del mismo cliente, elige "Recompra".`, focus: 'incClientPhone' };
+    }
+    const same = normalizeSearchText(found.name).trim() === normalizeSearchText(name).trim();
+    return { ok: true, client: found, key, nameDiffers: !same };
+  }
+  if (source === 'recompra') {
+    const byName = findClientsByName(name);
+    if (byName.length) return { ok: false, msg: `⛔ Recompra: "${byName[0].name}" existe pero con otro número (${byName[0].phone || 'sin número'}). Revisa el teléfono.`, focus: 'incClientPhone' };
+    return { ok: false, msg: '⛔ Recompra: no existe ningún cliente con ese número. Revisa el teléfono, o registra la venta como cliente nuevo (otro origen).', focus: 'incClientPhone' };
+  }
+  const dup = findClientsByName(name);
+  return { ok: true, isNew: true, key, dupName: dup[0] || null };
+}
+
+let _incClientError = '';
+function incClientSetError(msg) { _incClientError = msg || ''; incClientRefreshHint(); }
+
+// Mensaje en vivo debajo de nombre/teléfono
+function incClientRefreshHint() {
+  const box = document.getElementById('incClientHint');
+  if (!box) return;
+  const set = (cls, txt) => { box.className = 'inc-client-hint ' + cls; box.textContent = txt; };
+  if (_incClientError) { set('err', _incClientError); return; }
+  const key = phoneKey(incClientDraft.phone);
+  if (key.length < 10) {
+    if (incClientDraft.phone.trim()) set('warn', '📞 Escribe el número completo');
+    else set('', '');
+    return;
+  }
+  const found = clients.find(c => phoneKey(c.phone) === key);
+  if (found) {
+    const n = (found.purchases || []).length;
+    if (incomeSource === 'recompra') set('ok', `🔄 Cliente existente: ${found.name} · ${n} pedido${n !== 1 ? 's' : ''}`);
+    else set('warn', `⚠️ ${found.name} ya tiene ese número (${n} pedido${n !== 1 ? 's' : ''}). Elige "Recompra" para registrar la venta.`);
+  } else {
+    if (incomeSource === 'recompra') set('warn', '⚠️ No hay ningún cliente con ese número');
+    else set('new', '🆕 Cliente nuevo: se creará con su pedido');
+  }
+}
+
+// Al elegir un nombre de la lista: completa el teléfono (y viceversa)
+function incClientNameChanged() {
+  const nameEl = document.getElementById('incClientName');
+  const phoneEl = document.getElementById('incClientPhone');
+  if (!nameEl || !phoneEl) return;
+  const m = findClientsByName(nameEl.value);
+  if (m.length === 1 && !phoneEl.value.trim() && m[0].phone) {
+    phoneEl.value = m[0].phone;
+    incClientDraft.phone = phoneEl.value;
+  }
+  incClientDraft.name = nameEl.value;
+  _incClientError = '';
+  incClientRefreshHint();
+}
+
+function incClientClear() {
+  incClientDraft = { name: '', phone: '' };
+  _incClientError = '';
+}
+
 function addIncome(closeKeyboard) {
   // Evita registrar la misma venta dos veces por un doble toque / doble Enter
   if (Date.now() - _lastIncomeAddAt < 700) return;
@@ -7125,17 +7271,50 @@ function addIncome(closeKeyboard) {
 
   const viewedISO = getViewedISO();
   const key = viewedISO.slice(0,7); // YYYY-MM
+
+  // ── Cliente de la venta (nombre + teléfono) ──
+  const cNameEl = document.getElementById('incClientName');
+  const cPhoneEl = document.getElementById('incClientPhone');
+  const cName = cNameEl ? cNameEl.value.trim() : '';
+  const cPhoneRaw = cPhoneEl ? cPhoneEl.value.trim() : '';
+  incClientDraft = { name: cName, phone: cPhoneRaw };
+  const chk = incomeClientCheck(cName, cPhoneRaw, incomeSource);
+  if (!chk.ok) {
+    incClientSetError(chk.msg);
+    toast(chk.msg);
+    const f = document.getElementById(chk.focus || 'incClientName');
+    if (f) f.focus();
+    return;
+  }
+  if (chk.nameDiffers && !confirm(`Ese número pertenece a "${chk.client.name}", pero escribiste "${cName}".\n\n¿Registrar la recompra a ${chk.client.name}?`)) return;
+  if (chk.isNew && chk.dupName && !confirm(`Ya existe un cliente llamado "${chk.dupName.name}" con otro número (${chk.dupName.phone || 'sin número'}).\n\n¿Crear un cliente NUEVO de todas formas?`)) return;
+  _incClientError = '';
+
   if (!incomeData[key]) incomeData[key] = [];
   _lastIncomeAddAt = Date.now();
+  const saleTs = Date.now();
+  let orderId = null, clientId = null, clientName = null, clientPhone = null, esRecompra = false;
+  if (!chk.none) {
+    let cl = chk.client;
+    if (!cl) {
+      cl = { id: 'c' + saleTs, name: cName, phone: '+' + chk.key, desc: '', purchases: [], autoFromSale: true };
+      clients.push(cl);
+    } else { esRecompra = true; }
+    orderId = nextOrderId(cl, chk.key);
+    cl.purchases.push({ date: viewedISO, software: desc, price: amount, qty: 1, renewal: '', desc: '', orderId, saleTs });
+    clientId = cl.id; clientName = cl.name; clientPhone = cl.phone;
+  }
   incomeData[key].push({
     amount,
     date: viewedISO,
-    ts: Date.now(),
+    ts: saleTs,
     source: incomeSource,
     campaignId: incomeSource === 'publicidad' ? (selectedCampaignId || null) : null,
     sellerId: selectedSellerId || null,
-    desc
+    desc,
+    clientId, clientName, clientPhone, orderId
   });
+  incClientClear();
 
   saveToStorage();
   forceImmediateDriveSync();
@@ -7143,7 +7322,7 @@ function addIncome(closeKeyboard) {
   const isToday = viewedISO === getTodayISO();
   const srcLabel = sourceLabel(incomeSource) || '';
   const campName = getCampaignName(selectedCampaignId);
-  toast(`✅ ${srcLabel}${campName ? ' · ' + campName : ''} · $${amount.toLocaleString('es-CL')}${isToday ? '' : ' el ' + formatIncomeDate(viewedISO)}`);
+  toast(`✅ ${srcLabel}${campName ? ' · ' + campName : ''} · $${amount.toLocaleString('es-CL')}${isToday ? '' : ' el ' + formatIncomeDate(viewedISO)}${orderId ? ' · ' + (esRecompra ? '🔄 ' + clientName + ' · ' : '🆕 ') + orderId : ''}`);
 }
 
 // ── Edición de ventas ──
@@ -7209,6 +7388,12 @@ function saveEditIncome() {
   const selS = document.getElementById('editIncomeSeller');
   entry.sellerId = selS ? (selS.value || null) : entry.sellerId;
   entry.source = editingIncome.source;
+  // Si la venta tiene un pedido ligado a un cliente, se actualiza también ahí
+  if (entry.orderId && entry.clientId) {
+    const cl = clients.find(x => x.id === entry.clientId);
+    const pu = cl && cl.purchases.find(x => x.orderId === entry.orderId);
+    if (pu) { pu.price = amount; pu.software = entry.desc; }
+  }
 
   saveToStorage();
   forceImmediateDriveSync();
@@ -7228,6 +7413,14 @@ function toggleMonthSales() {
 
 function deleteIncome(key, index) {
   if (!incomeData[key] || index < 0) return;
+  const _gone = incomeData[key][index];
+  if (_gone && _gone.orderId && _gone.clientId) {
+    const cl = clients.find(x => x.id === _gone.clientId);
+    if (cl) {
+      cl.purchases = cl.purchases.filter(x => x.orderId !== _gone.orderId);
+      if (cl.autoFromSale && cl.purchases.length === 0) clients = clients.filter(x => x.id !== cl.id);
+    }
+  }
   incomeData[key].splice(index, 1);
   if (!incomeData[key].length) delete incomeData[key];
   saveToStorage();
