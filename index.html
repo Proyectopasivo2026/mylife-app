@@ -7042,7 +7042,7 @@ function renderIncomeSection(closeKeyboard) {
         <input class="expense-desc-input" id="incClientPhone" type="tel" inputmode="tel"
           autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next"
           placeholder="📞 Teléfono (+569 1234 5678)" value="${incEsc(incClientDraft.phone)}" style="margin-top:8px;"
-          oninput="incClientDraft.phone=this.value;incClientRefreshHint()">
+          oninput="incClientPhoneInput(this)">
         <div class="inc-client-hint" id="incClientHint"></div>
       </div>
       <div class="income-input-row">
@@ -7233,6 +7233,29 @@ function incClientRefreshHint() {
   }
 }
 
+// Al escribir el teléfono: si ya existe el cliente, se autocompleta el nombre
+let _incAutoName = '';
+function incClientPhoneInput(el) {
+  incClientDraft.phone = el.value;
+  _incClientError = '';
+  const nameEl = document.getElementById('incClientName');
+  const found = findClientByPhone(el.value);
+  if (nameEl) {
+    const vacio = !nameEl.value.trim();
+    const eraAuto = _incAutoName && nameEl.value === _incAutoName;
+    if (found && (vacio || eraAuto)) {
+      nameEl.value = found.name;
+      _incAutoName = found.name;
+      incClientDraft.name = found.name;
+    } else if (!found && eraAuto) {
+      nameEl.value = '';
+      _incAutoName = '';
+      incClientDraft.name = '';
+    }
+  }
+  incClientRefreshHint();
+}
+
 // Al elegir un nombre de la lista: completa el teléfono (y viceversa)
 function incClientNameChanged() {
   const nameEl = document.getElementById('incClientName');
@@ -7249,6 +7272,7 @@ function incClientNameChanged() {
 }
 
 function incClientClear() {
+  _incAutoName = '';
   incClientDraft = { name: '', phone: '' };
   _incClientError = '';
 }
