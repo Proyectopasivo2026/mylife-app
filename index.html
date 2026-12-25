@@ -5531,8 +5531,11 @@ function rmkTargets(all, st) {
   return all.filter(x => x.phone && sel.has(x.c.id) && !sent.has(x.c.id));
 }
 
+let _rmkLimit = 60;
+function rmkMore() { _rmkLimit += 60; rmkRefreshList(); }
 function rmkListHtml(all, st) {
-  const vis = rmkVisible(all, st);
+  const vis0 = rmkVisible(all, st);
+  const vis = vis0.slice(0, _rmkLimit);
   const sel = new Set(st.sel);
   const sent = rmkSentSet(st);
   if (!vis.length) return `<div class="income-empty">No hay clientes con ese filtro.</div>`;
@@ -5552,7 +5555,7 @@ function rmkListHtml(all, st) {
       <button onclick="rmkEditOne('${id}')" title="Mensaje personalizado" style="background:none;border:1px solid var(--border);border-radius:10px;width:34px;height:34px;font-size:14px;cursor:pointer;">✏️</button>
       <button onclick="rmkSendOne('${id}')" title="Enviar por WhatsApp" ${x.phone ? '' : 'disabled'} style="background:#25D366;border:none;border-radius:10px;width:34px;height:34px;font-size:15px;cursor:pointer;">💬</button>
     </div>`;
-  }).join('');
+  }).join('') + (vis0.length > vis.length ? `<button onclick="rmkMore()" style="width:100%;margin:12px 0;background:rgba(167,139,250,0.15);color:var(--accent);font-size:13px;font-weight:700;padding:12px;border-radius:12px;border:1px solid rgba(167,139,250,0.3);cursor:pointer;">Mostrar más (${vis0.length - vis.length} restantes)</button>` : '');
 }
 
 function rmkRender() {
@@ -5779,10 +5782,10 @@ function rmkToggle(id, on) {
 function rmkToggleFam(f) {
   const st = rmkState();
   const a = st.fams.includes(f) ? st.fams.filter(x => x !== f) : [...st.fams, f];
-  rmkSave({ fams: a }); rmkRender();
+  _rmkLimit = 60; rmkSave({ fams: a }); rmkRender();
 }
-function rmkClearFams() { rmkSave({ fams: [] }); rmkRender(); }
-function rmkSearchInput(v) { rmkSave({ q: v }); rmkRefreshList(); }
+function rmkClearFams() { _rmkLimit = 60; rmkSave({ fams: [] }); rmkRender(); }
+function rmkSearchInput(v) { _rmkLimit = 60; rmkSave({ q: v }); rmkRefreshList(); }
 function rmkHideSent(on) { rmkSave({ hideSent: !!on }); rmkRender(); }
 function rmkSelectVisible() {
   const st = rmkState();
@@ -5836,6 +5839,23 @@ function rmkSendOne(id) {
 }
 function rmkStop() { autoSave({ on: false }); rmkRender(); toast('Envío detenido'); }
 
+// Mismo recorrido que autoFollowToggle (Clientes): arma la lista, confirma, marca "en curso",
+// redibuja y entrega la lista a la mini app. La lista se corta por tamaño para que el paso de
+// datos entre apps sea siempre liviano; lo que sobra queda pendiente para la siguiente tanda.
+const RMK_MAX_BYTES = 100000;
+function rmkBuildItems(st, batch) {
+  const camp = rmkCampKey(st);
+  const items = [];
+  let bytes = 0;
+  for (const x of batch) {
+    const it = { id: 'rmk|' + camp + '|' + x.c.id, phone: x.phone, text: rmkText(st, x) };
+    const n = JSON.stringify(it).length;
+    if (items.length && bytes + n > RMK_MAX_BYTES) break;
+    items.push(it);
+    bytes += n;
+  }
+  return items;
+}
 function rmkStart() {
   if (!autoIsAndroid()) { toast('⚠️ El envío automático es solo en el celular Android'); return; }
   const st = rmkState();
@@ -5843,22 +5863,23 @@ function rmkStart() {
   const targets = rmkTargets(all, st);
   if (!targets.length) { toast('⚠️ Selecciona al menos un cliente con teléfono'); return; }
   if (!st.msg.trim()) { toast('⚠️ Escribe el mensaje primero'); return; }
+  rmkEnsureCamp();
+  const batch = rmkBatch(targets, st);
+  const items = rmkBuildItems(st, batch);
+  if (!items.length) { toast('⚠️ No hay mensajes para enviar'); return; }
   const cfg = autoCfg();
   cfg.min = st.d;
   cfg.max = st.d;
-  const batch = rmkBatch(targets, st);
-  rmkEnsureCamp();
-  const camp = rmkCampKey(st);
-  const items = batch.map(x => ({ id: 'rmk|' + camp + '|' + x.c.id, phone: x.phone, text: rmkText(st, x) }));
-  const resto = targets.length - batch.length;
+  cfg.cap = items.length;
+  const resto = targets.length - items.length;
   const ok = confirm(
     `Se enviarán ${items.length} mensajes de WhatsApp automáticamente, uno cada ${cfg.min}–${cfg.max} segundos.\n\n` +
     (resto > 0 ? `Quedarán ${resto} seleccionados para la siguiente tanda.\n\n` : '') +
     `Aparecerá una burbuja flotante para pausar, detener o reanudar.\n\n¿Iniciar?`);
   if (!ok) return;
+  rmkSave({ names: { ...st.names, [rmkCampKey(st)]: st.camp } });
   autoSave({ on: true });
-  cfg.cap = items.length;
-  rmkSave({ names: { ...st.names, [camp]: st.camp } });
+  rmkRender();
   autoLaunchCompanion(items, cfg);
 }
 
