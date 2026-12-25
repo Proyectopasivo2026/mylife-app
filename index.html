@@ -5506,7 +5506,43 @@ function rmkText(st, x) {
   const first = String(x.c.name || '').trim().split(/\s+/)[0] || '';
   const nombre = first ? first.charAt(0).toUpperCase() + first.slice(1).toLowerCase() : '';
   return tpl.replace(/\{nombre\}/gi, nombre).replace(/\{programa\}/gi, x.last || 'su licencia')
-    .replace(/[ \t]+,/g, ',').replace(/Hola ,/g, 'Hola,');
+    .replace(/[ \t]+,/g, ',').replace(/Hola ,/g, 'Hola,')
+    .replace(/\*[ \t]+([^*\n]*?)[ \t]*\*/g, '*$1*').replace(/\*([^*\n]*?)[ \t]+\*/g, '*$1*')
+    .replace(/_[ \t]+([^_\n]*?)[ \t]*_/g, '_$1_').replace(/_([^_\n]*?)[ \t]+_/g, '_$1_')
+    .replace(/~[ \t]+([^~\n]*?)[ \t]*~/g, '~$1~').replace(/~([^~\n]*?)[ \t]+~/g, '~$1~');
+}
+
+// Formato estilo WhatsApp: *negrita*  _cursiva_  ~tachado~
+function rmkWaHtml(t) {
+  let h = incEsc(String(t));
+  h = h.replace(/\*([^*\n]+)\*/g, '<b>$1</b>').replace(/_([^_\n]+)_/g, '<i>$1</i>').replace(/~([^~\n]+)~/g, '<s>$1</s>');
+  return h;
+}
+function rmkFmt(mark) {
+  const el = document.getElementById('rmkMsg'); if (!el) return;
+  let a = el.selectionStart, b = el.selectionEnd, v = el.value;
+  if (a === b) {
+    el.value = v.slice(0, a) + mark + mark + v.slice(b);
+    el.selectionStart = el.selectionEnd = a + 1;
+  } else {
+    let sel = v.slice(a, b);
+    const lead = sel.match(/^\s*/)[0], trail = sel.match(/\s*$/)[0];
+    const core = sel.slice(lead.length, sel.length - trail.length);
+    if (!core) return;
+    const wrapped = core.length > 1 && core[0] === mark && core[core.length - 1] === mark;
+    const out = wrapped ? core.slice(1, -1) : mark + core + mark;
+    el.value = v.slice(0, a) + lead + out + trail + v.slice(b);
+    el.selectionStart = a + lead.length; el.selectionEnd = a + lead.length + out.length;
+  }
+  el.focus();
+  rmkMsgInput(el);
+}
+function rmkMsgKey(e) {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey) {
+    const k = e.key.toLowerCase();
+    if (k === 'b') { e.preventDefault(); rmkFmt('*'); }
+    else if (k === 'i') { e.preventDefault(); rmkFmt('_'); }
+  }
 }
 
 function rmkVisible(all, st) {
@@ -5619,7 +5655,13 @@ function rmkRender() {
           ✅ <strong>${nSentCamp}</strong> ya recibieron esta campaña · ⏳ <strong>${pendCamp}</strong> pendientes
         </div>
         <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;">✉️ Mensaje <span style="font-weight:500;color:var(--text3);">· {nombre} se reemplaza por el nombre del cliente y {programa} por su último programa</span></div>
-        <textarea id="rmkMsg" rows="9" oninput="rmkMsgInput(this)" placeholder="Escribe aquí el mensaje que quieres enviar..." 
+        <div style="display:flex;gap:6px;margin-bottom:6px;align-items:center;">
+          <button type="button" onmousedown="event.preventDefault()" onclick="rmkFmt('*')" title="Negrita" style="min-width:40px;padding:8px 0;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:15px;font-weight:900;cursor:pointer;">B</button>
+          <button type="button" onmousedown="event.preventDefault()" onclick="rmkFmt('_')" title="Cursiva" style="min-width:40px;padding:8px 0;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:15px;font-style:italic;font-weight:700;cursor:pointer;">I</button>
+          <button type="button" onmousedown="event.preventDefault()" onclick="rmkFmt('~')" title="Tachado" style="min-width:40px;padding:8px 0;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:15px;text-decoration:line-through;font-weight:700;cursor:pointer;">S</button>
+          <span style="font-size:11px;color:var(--text3);margin-left:4px;">Selecciona el texto y toca el botón</span>
+        </div>
+        <textarea id="rmkMsg" rows="9" oninput="rmkMsgInput(this)" onkeydown="rmkMsgKey(event)" placeholder="Escribe aquí el mensaje que quieres enviar..." 
           style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;font-family:'Outfit',sans-serif;line-height:1.4;resize:vertical;">${incEsc(st.msg)}</textarea>
         <div id="rmkPreview" style="margin-top:10px;background:rgba(37,211,102,0.08);border:1px solid rgba(37,211,102,0.25);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.4;"></div>
       </div>
@@ -5679,7 +5721,7 @@ function rmkRefreshInfo() {
   const p = document.getElementById('rmkPreview');
   if (p) {
     const ej = targets[0] || vis.find(x => x.phone) || all.find(x => x.phone);
-    p.textContent = !st.msg.trim() ? 'Escribe el mensaje para ver la vista previa.' : (ej ? 'Vista previa (' + ej.c.name + '):\n\n' + rmkText(st, ej) : st.msg);
+    p.innerHTML = !st.msg.trim() ? 'Escribe el mensaje para ver la vista previa.' : (ej ? 'Vista previa (' + incEsc(ej.c.name) + '):\n\n' + rmkWaHtml(rmkText(st, ej)) : rmkWaHtml(st.msg));
   }
 }
 function rmkRefreshList() {
