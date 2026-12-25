@@ -3336,6 +3336,7 @@ let sections = [
   { id: 13, name: 'Emails Masivos',           emoji: '📧' },
   { id: 14, name: 'Mercado Publico',          emoji: '🎖️' },
   { id: 15, name: 'Descarga de videos',        emoji: '📥' },
+  { id: 16, name: 'Remarketing Masivo',        emoji: '📣' },
 ];
 let activeSection = 1;
 
@@ -3722,6 +3723,7 @@ function loadFromStorage() {
       { id: 13, name: 'Emails Masivos',            emoji: '📧' },
       { id: 14, name: 'Mercado Publico',           emoji: '🎖️' },
       { id: 15, name: 'Descarga de videos',        emoji: '📥' },
+      { id: 16, name: 'Remarketing Masivo',        emoji: '📣' },
     ];
     let sectionsChanged = false;
     REQUIRED_SECTIONS.forEach(req => {
@@ -4313,6 +4315,11 @@ function switchSection(id) {
     document.getElementById('viewControls').style.display = 'none';
     document.getElementById('monthLabel').textContent = '';
     renderDescargaVideosSection();
+  } else if (id === 16) {
+    document.getElementById('statsGrid').innerHTML = '';
+    document.getElementById('viewControls').style.display = 'none';
+    document.getElementById('monthLabel').textContent = '';
+    rmkRender();
   } else {
     document.getElementById('statsGrid').innerHTML = '';
     document.getElementById('viewControls').style.display = 'none';
@@ -5368,7 +5375,7 @@ function autoFollowConfig() {
   const mn = Math.max(1, parseInt(min, 10) || 1);
   const mx = Math.max(mn, parseInt(max, 10) || mn);
   autoSave({ capAuto: auto, cap: auto ? cfg.cap : capN, min: mn, max: mx });
-  safeRenderClients();
+  if (activeSection === 16) rmkRender(); else safeRenderClients();
   toast(`⚙️ ${auto ? 'tanda automática' : capN + ' por tanda'} · cada ${mn}–${mx} s`);
 }
 
@@ -5381,7 +5388,11 @@ function autoFollowHandleReturn() {
     while (s.length % 4) s += '=';
     const r = JSON.parse(decodeURIComponent(escape(atob(s))));
     // Cada mensaje enviado equivale a pulsar "Omitir" en ese seguimiento: desaparece de la lista
-    (r.sent || []).forEach(k => { markNotificationSent(String(k)); markFollowUpGroup(String(k)); });
+    const _rmkIds = (r.sent || []).filter(k => String(k).startsWith('rmk|'));
+    (r.sent || []).filter(k => !String(k).startsWith('rmk|')).forEach(k => { markNotificationSent(String(k)); markFollowUpGroup(String(k)); });
+    if (_rmkIds.length) rmkMarkSent(_rmkIds);
+    const _rmkFail = (r.failed || []).filter(k => String(k).startsWith('rmk|')).length;
+    if (_rmkIds.length || _rmkFail) rmkLogRun(_rmkIds, _rmkFail, false);
     try {
       if (typeof gAccessToken !== 'undefined' && gAccessToken && typeof saveAllDataToDrive === 'function') saveAllDataToDrive();
     } catch (e) {}
@@ -5389,11 +5400,467 @@ function autoFollowHandleReturn() {
     try { history.replaceState(null, '', location.pathname); } catch (e) {}
     if (typeof saveToStorage === 'function') saveToStorage();
     if (activeSection === 5 && typeof safeRenderClients === 'function') safeRenderClients();
+    if (activeSection === 16) rmkRender();
     const f = (r.failed || []).length;
     toast(`🔥 ${(r.sent || []).length} mensaje${(r.sent || []).length !== 1 ? 's' : ''} enviado${(r.sent || []).length !== 1 ? 's' : ''}${f ? ' · ' + f + ' con error' : ''}`);
   } catch (e) {}
 }
 window.addEventListener('load', () => setTimeout(autoFollowHandleReturn, 1500));
+
+// ───────── Remarketing masivo ─────────
+// Envía un mensaje (p. ej. saludo de Navidad + promo) a clientes elegidos por programa.
+// Usa el mismo motor del seguimiento automatizado: la mini app del celular toca "Enviar" en WhatsApp.
+const RMK_KEY = 'mylifeapp_rmk_v1';
+const RMK_LEGACY_MSG =
+  'Hola {nombre}, le saluda Luis 👋\n\n' +
+  'De parte de todo el equipo le deseamos una muy Feliz Navidad 🎄✨ Gracias por confiar en nosotros.\n\n' +
+  'Tenemos un nuevo servicio: creación de sitios web profesionales para su negocio o emprendimiento 🌐\n\n' +
+  'Si le interesa, respóndanos este mensaje y con gusto le contamos más 👍🏻✅';
+
+function rmkState() {
+  let s = {};
+  try { s = JSON.parse(localStorage.getItem(RMK_KEY) || '{}') || {}; } catch (e) {}
+  return {
+    camp: (typeof s.camp === 'string' && s.camp.trim()) ? s.camp.trim() : 'Navidad 2026',
+    msg: (typeof s.msg === 'string' && s.msg.trim() && s.msg !== RMK_LEGACY_MSG) ? s.msg : '',
+    n: Math.max(0, parseInt(s.n, 10) || 0),
+    d: Math.max(1, parseInt(s.d, 10) || parseInt(s.dmin, 10) || 2),
+    log: Array.isArray(s.log) ? s.log : [],
+    names: (s.names && typeof s.names === 'object') ? s.names : {},
+    order: Array.isArray(s.order) ? s.order : [],
+    sel: Array.isArray(s.sel) ? s.sel : [],
+    fams: Array.isArray(s.fams) ? s.fams : [],
+    q: typeof s.q === 'string' ? s.q : '',
+    hideSent: s.hideSent !== false,
+    sent: (s.sent && typeof s.sent === 'object') ? s.sent : {},
+    over: (s.over && typeof s.over === 'object') ? s.over : {}
+  };
+}
+function rmkSave(patch) {
+  try { localStorage.setItem(RMK_KEY, JSON.stringify({ ...rmkState(), ...patch })); } catch (e) {}
+}
+function rmkCampKey(st) {
+  return normalizeSearchText(st.camp).replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'campana';
+}
+// Número de campaña: según el orden en que se crearon. Mismo nombre = misma campaña = mismo número.
+function rmkCampNum(st) {
+  const i = st.order.indexOf(rmkCampKey(st));
+  return i >= 0 ? i + 1 : st.order.length + 1;
+}
+// Registra la campaña actual y descarta las que se crearon por error (sin ningún envío),
+// para que un cambio de nombre accidental no gaste un número de campaña.
+function rmkEnsureCamp() {
+  const st = rmkState();
+  const k = rmkCampKey(st);
+  const usada = x => x === k || (st.sent[x] || []).length > 0 || st.log.some(e => e.key === x);
+  let order = st.order.filter(usada);
+  if (!order.includes(k)) order.push(k);
+  if (order.length !== st.order.length || order.some((x, i) => x !== st.order[i])) {
+    rmkSave({ order, names: { ...st.names, [k]: st.camp } });
+  }
+}
+function rmkSentSet(st) { return new Set(st.sent[rmkCampKey(st)] || []); }
+
+// Agrupa el texto libre del programa en "familias" para poder filtrar (Office, AutoCAD, etc.)
+function rmkFamilies(software) {
+  const raw = String(software || '').trim();
+  const t = normalizeSearchText(raw);
+  if (!t) return ['Sin programa'];
+  const f = [];
+  const has = re => re.test(t);
+  if (has(/civil/)) f.push('Civil 3D'); else if (has(/autocad/)) f.push('AutoCAD');
+  if (has(/revit/)) f.push('Revit');
+  if (has(/inventor/)) f.push('Inventor');
+  if (has(/sketch ?up/)) f.push('SketchUp');
+  if (has(/fusion/)) f.push('Fusion 360');
+  if (has(/illustrator/)) f.push('Illustrator');
+  if (has(/photoshop|adobe|premiere|after effects|acrobat|lightroom|indesign|creative cloud/)) f.push('Adobe');
+  if (has(/office|microsoft 365|\bword\b|excel|powerpoint|outlook/)) f.push('Office');
+  if (has(/antivirus|eset|kaspersky|norton|mcafee|avast|bitdefender|malwarebytes/)) f.push('Antivirus');
+  if (has(/windows/)) f.push('Windows');
+  if (!f.length) f.push(raw.charAt(0).toUpperCase() + raw.slice(1));
+  return f;
+}
+
+// Clientes con teléfono válido + sus programas
+function rmkBase() {
+  return clients.map(c => {
+    const phone = phoneKey(c.phone);
+    const fams = new Set();
+    const progs = [];
+    const sorted = [...(c.purchases || [])].sort((a, b) => String(a.date || '').localeCompare(String(b.date || '')));
+    sorted.forEach(p => {
+      rmkFamilies(p.software).forEach(x => fams.add(x));
+      const n = String(p.software || '').trim();
+      if (n && !progs.includes(n)) progs.push(n);
+    });
+    if (!fams.size) fams.add('Sin programa');
+    const last = sorted.length ? String(sorted[sorted.length - 1].software || '').trim() : '';
+    return { c, phone: phone.length >= 10 ? phone : '', fams, progs, last };
+  }).sort((a, b) => normalizeSearchText(a.c.name).localeCompare(normalizeSearchText(b.c.name)));
+}
+
+function rmkText(st, x) {
+  const o = st.over[x.c.id];
+  const tpl = (typeof o === 'string' && o.trim()) ? o : st.msg;
+  const first = String(x.c.name || '').trim().split(/\s+/)[0] || '';
+  const nombre = first ? first.charAt(0).toUpperCase() + first.slice(1).toLowerCase() : '';
+  return tpl.replace(/\{nombre\}/gi, nombre).replace(/\{programa\}/gi, x.last || 'su licencia')
+    .replace(/[ \t]+,/g, ',').replace(/Hola ,/g, 'Hola,');
+}
+
+function rmkVisible(all, st) {
+  const sent = rmkSentSet(st);
+  const q = normalizeSearchText(st.q).trim();
+  const qd = st.q.replace(/\D/g, '');
+  return all.filter(x => {
+    if (st.fams.length && !st.fams.some(f => x.fams.has(f))) return false;
+    if (st.hideSent && sent.has(x.c.id)) return false;
+    if (q) {
+      const okName = normalizeSearchText(x.c.name).includes(q);
+      const okPhone = qd.length >= 3 && String(x.c.phone || '').replace(/\D/g, '').includes(qd);
+      if (!okName && !okPhone) return false;
+    }
+    return true;
+  });
+}
+function rmkTargets(all, st) {
+  const sel = new Set(st.sel);
+  const sent = rmkSentSet(st);
+  // Los que ya recibieron ESTA campaña nunca vuelven a ser objetivo de envío
+  return all.filter(x => x.phone && sel.has(x.c.id) && !sent.has(x.c.id));
+}
+
+function rmkListHtml(all, st) {
+  const vis = rmkVisible(all, st);
+  const sel = new Set(st.sel);
+  const sent = rmkSentSet(st);
+  if (!vis.length) return `<div class="income-empty">No hay clientes con ese filtro.</div>`;
+  return vis.map(x => {
+    const id = incEsc(x.c.id);
+    const enviado = sent.has(x.c.id);
+    const custom = typeof st.over[x.c.id] === 'string' && st.over[x.c.id].trim();
+    return `
+    <div style="display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid rgba(255,255,255,0.06);${x.phone ? '' : 'opacity:.5;'}">
+      <input type="checkbox" ${sel.has(x.c.id) && x.phone ? 'checked' : ''} ${x.phone ? '' : 'disabled'}
+        onchange="rmkToggle('${id}', this.checked)" style="width:20px;height:20px;flex-shrink:0;accent-color:var(--accent);">
+      <div style="flex:1;min-width:0;">
+        <div style="font-size:14px;font-weight:700;color:var(--text);">${incEsc(x.c.name)}${enviado ? ' <span style="font-size:10px;color:#6ee7b7;font-weight:800;">✅ enviado</span>' : ''}${custom ? ' <span style="font-size:10px;color:#fbbf24;font-weight:800;">✏️ personalizado</span>' : ''}</div>
+        <div style="font-size:11px;color:var(--text3);margin-top:2px;">${x.phone ? '📞 +' + x.phone : '⚠️ sin teléfono válido'}</div>
+        <div style="font-size:11px;color:var(--text2);margin-top:2px;line-height:1.35;">${incEsc(x.progs.slice(0, 3).join(' · ') || 'Sin programa')}${x.progs.length > 3 ? ' +' + (x.progs.length - 3) : ''}</div>
+      </div>
+      <button onclick="rmkEditOne('${id}')" title="Mensaje personalizado" style="background:none;border:1px solid var(--border);border-radius:10px;width:34px;height:34px;font-size:14px;cursor:pointer;">✏️</button>
+      <button onclick="rmkSendOne('${id}')" title="Enviar por WhatsApp" ${x.phone ? '' : 'disabled'} style="background:#25D366;border:none;border-radius:10px;width:34px;height:34px;font-size:15px;cursor:pointer;">💬</button>
+    </div>`;
+  }).join('');
+}
+
+function rmkRender() {
+  if (activeSection !== 16) return;
+  const sp = window.scrollY;
+  const container = document.getElementById('weeksContainer');
+  const st = rmkState();
+  const all = rmkBase();
+  const famCount = {};
+  all.forEach(x => { if (x.phone) x.fams.forEach(f => { famCount[f] = (famCount[f] || 0) + 1; }); });
+  const famList = Object.keys(famCount).sort((a, b) => famCount[b] - famCount[a]);
+  const cfg = autoCfg();
+  rmkEnsureCamp();
+  st.order = rmkState().order;
+  const campNum = rmkCampNum(st);
+  const sentSetC = rmkSentSet(st);
+  const nSentCamp = sentSetC.size;
+  const pendCamp = all.filter(x => x.phone && !sentSetC.has(x.c.id)).length;
+  const chip = (active, label, onclick) => `<button class="camp-chip ${active ? 'active-seller-chip' : ''}" onclick="${onclick}">${label}</button>`;
+  const inpStyle = "width:64px;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:8px 6px;color:var(--text);font-size:16px;font-weight:700;text-align:center;font-family:'Outfit',sans-serif;";
+  const delayHtml = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;font-size:13px;color:var(--text2);">
+        ⏱️ Enviar un mensaje cada
+        <input id="rmkD" type="number" inputmode="numeric" min="1" value="${st.d}" oninput="rmkDelayInput(this.value)" style="${inpStyle}">
+        segundos
+      </div>`;
+  const banner = autoIsAndroid() ? `
+    <div style="background:rgba(167,139,250,0.1);border:1px solid rgba(167,139,250,0.35);border-radius:12px;padding:12px 14px;margin-bottom:14px;">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <div style="flex:1;min-width:0;">
+          <div style="font-size:14px;font-weight:800;color:#a78bfa;">📣 Envío automático</div>
+          <div style="font-size:11px;color:var(--text3);margin-top:2px;line-height:1.35;">${cfg.on ? 'En curso en el celular · usa la burbuja para pausar o detener' : 'Sin límite de clientes · tú eliges la espera entre mensajes'}</div>
+        </div>
+        ${cfg.on ? `<button onclick="rmkStop()" style="background:#ef4444;color:#fff;border:none;border-radius:10px;padding:8px 12px;font-weight:800;cursor:pointer;">⏹ Detener</button>` : ''}
+      </div>
+      ${delayHtml}
+    </div>` : `
+    <div style="background:rgba(251,191,36,0.08);border:1px solid rgba(251,191,36,0.3);border-radius:12px;padding:10px 14px;margin-bottom:14px;font-size:12px;color:var(--text2);line-height:1.4;">
+      El envío automático funciona en el celular Android. Aquí puedes enviar uno por uno con el botón 💬.
+      ${delayHtml}
+    </div>`;
+
+  container.innerHTML = `
+    <div style="max-width:560px;margin:0 auto;">
+      ${banner}
+      <button onclick="rmkToggleHist()" style="width:100%;background:rgba(255,255,255,0.06);color:var(--text);font-size:13px;font-weight:700;padding:11px;border-radius:12px;border:1px solid rgba(255,255,255,0.12);cursor:pointer;margin-bottom:14px;">📜 ${_rmkHist ? 'Ocultar' : 'Ver'} campañas enviadas (${st.log.length})</button>
+      ${rmkHistHtml(st)}
+      <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+          <div style="font-size:12px;font-weight:700;color:var(--text2);">📣 Campaña #${campNum}</div>
+          <button onclick="rmkNewCamp()" style="background:rgba(167,139,250,0.15);color:var(--accent);font-size:11px;font-weight:700;padding:6px 12px;border-radius:20px;border:1px solid rgba(167,139,250,0.3);cursor:pointer;">➕ Nueva campaña</button>
+        </div>
+        <input id="rmkCamp" type="text" value="${incEsc(st.camp)}" onchange="rmkCampChanged(this.value)"
+          style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;font-family:'Outfit',sans-serif;margin-bottom:6px;">
+        <div style="font-size:11px;color:var(--text3);line-height:1.4;margin-bottom:${st.order.length > 1 ? '8' : '12'}px;">Mientras no cambies el nombre sigues en la misma campaña: los que ya recibieron el mensaje se omiten siempre, en todas las tandas.</div>
+        ${st.order.length > 1 ? `<select onchange="rmkPickCamp(this.value)" style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:9px 10px;color:var(--text2);font-size:13px;margin-bottom:12px;">
+          <option value="">📂 Ir a una campaña anterior...</option>
+          ${st.order.map((k, i) => `<option value="${incEsc(k)}">#${i + 1} · ${incEsc(st.names[k] || k)} (${(st.sent[k] || []).length} enviados)</option>`).join('')}
+        </select>` : ''}
+        <div style="background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.25);border-radius:10px;padding:8px 12px;font-size:12px;color:var(--text2);margin-bottom:12px;">
+          ✅ <strong>${nSentCamp}</strong> ya recibieron esta campaña · ⏳ <strong>${pendCamp}</strong> pendientes
+        </div>
+        <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;">✉️ Mensaje <span style="font-weight:500;color:var(--text3);">· {nombre} se reemplaza por el nombre del cliente y {programa} por su último programa</span></div>
+        <textarea id="rmkMsg" rows="9" oninput="rmkMsgInput(this)" placeholder="Escribe aquí el mensaje que quieres enviar..." 
+          style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;font-family:'Outfit',sans-serif;line-height:1.4;resize:vertical;">${incEsc(st.msg)}</textarea>
+        <div id="rmkPreview" style="margin-top:10px;background:rgba(37,211,102,0.08);border:1px solid rgba(37,211,102,0.25);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.4;"></div>
+      </div>
+
+      <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:14px;">
+        <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:8px;">🎯 Filtrar por programa que compraron</div>
+        <div class="camp-filter-chips" style="flex-wrap:wrap;">
+          ${chip(!st.fams.length, 'Todos (' + all.filter(x => x.phone).length + ')', "rmkClearFams()")}
+          ${famList.map(f => chip(st.fams.includes(f), incEsc(f) + ' (' + famCount[f] + ')', "rmkToggleFam(this.dataset.f)").replace('<button ', `<button data-f="${incEsc(f)}" `)).join('')}
+        </div>
+        <div style="position:relative;margin-top:12px;">
+          <input id="rmkSearch" type="text" placeholder="🔍 Buscar por nombre o número..." value="${incEsc(st.q)}" oninput="rmkSearchInput(this.value)"
+            style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;font-family:'Outfit',sans-serif;">
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--text2);cursor:pointer;">
+          <input type="checkbox" ${st.hideSent ? 'checked' : ''} onchange="rmkHideSent(this.checked)" style="width:18px;height:18px;accent-color:var(--accent);">
+          Ocultar de la lista a los que ya recibieron esta campaña (${nSentCamp}) — igual nunca se les vuelve a enviar
+        </label>
+        ${nSentCamp ? `<button onclick="rmkResetSent()" style="background:none;border:none;color:var(--text3);font-size:11px;text-decoration:underline;cursor:pointer;margin-top:6px;">↺ Reiniciar enviados de esta campaña</button>` : ''}
+      </div>
+
+      <div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:14px;">
+        <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:8px;">🔢 ¿A cuántos clientes contactar ahora?</div>
+        <div class="camp-filter-chips" style="flex-wrap:wrap;margin-bottom:10px;">
+          ${[15, 20, 30, 50, 100].map(k => chip(st.n === k, String(k), 'rmkSetN(' + k + ')')).join('')}
+          ${chip(!st.n, 'Todos', 'rmkSetN(0)')}
+        </div>
+        <input id="rmkN" type="number" inputmode="numeric" min="0" placeholder="Otra cantidad (vacío = todos)" value="${st.n || ''}" oninput="rmkNInput(this.value)"
+          style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;font-family:'Outfit',sans-serif;">
+        <div style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.35;">Se envía a los primeros de tu selección (en el orden de la lista). Los que ya recibieron la campaña se ocultan, así la siguiente tanda continúa con los demás.</div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+        <button onclick="rmkSelectVisible()" style="flex:1;min-width:140px;background:rgba(167,139,250,0.15);color:var(--accent);font-size:12px;font-weight:700;padding:10px;border-radius:12px;border:1px solid rgba(167,139,250,0.3);cursor:pointer;">☑️ Seleccionar todos los de la lista</button>
+        <button onclick="rmkClearSel()" style="flex:1;min-width:120px;background:rgba(255,255,255,0.06);color:var(--text2);font-size:12px;font-weight:700;padding:10px;border-radius:12px;border:1px solid rgba(255,255,255,0.12);cursor:pointer;">✕ Quitar selección</button>
+      </div>
+      <div id="rmkCount" style="font-size:12px;color:var(--text2);font-weight:600;margin-bottom:6px;"></div>
+      <div id="rmkList">${rmkListHtml(all, st)}</div>
+      <div style="height:90px;"></div>
+    </div>
+    ${autoIsAndroid() ? `<div style="position:sticky;bottom:10px;margin-top:8px;"><button id="rmkSendBtn" onclick="rmkStart()" style="width:100%;max-width:560px;display:block;margin:0 auto;background:linear-gradient(135deg,#22c55e,#16a34a);color:#fff;border:none;border-radius:14px;padding:15px;font-size:16px;font-weight:800;cursor:pointer;box-shadow:0 6px 20px rgba(0,0,0,.4);">🚀 Enviar</button></div>` : ''}
+  `;
+  rmkRefreshInfo();
+  window.scrollTo(0, sp);
+}
+
+// Actualiza contador, vista previa y botón sin redibujar todo (no pierde el foco del teclado)
+function rmkRefreshInfo() {
+  const st = rmkState();
+  const all = rmkBase();
+  const targets = rmkTargets(all, st);
+  const vis = rmkVisible(all, st);
+  const c = document.getElementById('rmkCount');
+  const nb = rmkBatch(targets, st).length;
+  if (c) c.textContent = `${targets.length} seleccionado${targets.length !== 1 ? 's' : ''} · se enviará a ${nb} · ${vis.length} en la lista`;
+  const b = document.getElementById('rmkSendBtn');
+  if (b) b.textContent = nb ? `🚀 Enviar a ${nb} cliente${nb !== 1 ? 's' : ''}` : '🚀 Enviar (elige clientes)';
+  const p = document.getElementById('rmkPreview');
+  if (p) {
+    const ej = targets[0] || vis.find(x => x.phone) || all.find(x => x.phone);
+    p.textContent = !st.msg.trim() ? 'Escribe el mensaje para ver la vista previa.' : (ej ? 'Vista previa (' + ej.c.name + '):\n\n' + rmkText(st, ej) : st.msg);
+  }
+}
+function rmkRefreshList() {
+  const l = document.getElementById('rmkList');
+  if (l) l.innerHTML = rmkListHtml(rmkBase(), rmkState());
+  rmkRefreshInfo();
+}
+
+function rmkDelayInput(v) {
+  const n = parseInt(v, 10);
+  if (!(n >= 1)) return;
+  rmkSave({ d: n });
+}
+// ── Historial de campañas enviadas ──
+function rmkLogRun(ids, failed, manual) {
+  const st = rmkState();
+  const by = {};
+  (ids || []).forEach(k => { const p = String(k).split('|'); if (p[0] === 'rmk' && p.length >= 3) by[p[1]] = (by[p[1]] || 0) + 1; });
+  const keys = Object.keys(by);
+  if (!keys.length && !failed) return;
+  const log = st.log.slice();
+  const now = Date.now();
+  if (!keys.length) keys.push(rmkCampKey(st));
+  keys.forEach((k, i) => {
+    const name = st.names[k] || st.camp;
+    const n = by[k] || 0;
+    const last = log[log.length - 1];
+    if (manual && last && last.manual && last.key === k && now - last.ts < 30 * 60 * 1000) { last.sent += n; last.ts = now; return; }
+    log.push({ ts: now, key: k, name, sent: n, failed: i === 0 ? (failed || 0) : 0, manual: !!manual });
+  });
+  rmkSave({ log: log.slice(-200) });
+}
+let _rmkHist = false;
+function rmkToggleHist() { _rmkHist = !_rmkHist; rmkRender(); }
+function rmkClearHist() {
+  if (!confirm('¿Borrar el historial de campañas enviadas?')) return;
+  rmkSave({ log: [] }); rmkRender();
+}
+function rmkHistHtml(st) {
+  if (!_rmkHist) return '';
+  const rows = st.log.slice().reverse().map(e => {
+    const d = new Date(e.ts);
+    const fecha = d.toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' }) + ' · ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+    return `<div style="padding:10px 2px;border-bottom:1px solid rgba(255,255,255,0.06);">
+      <div style="font-size:14px;font-weight:700;color:var(--text);">📣 ${st.order.indexOf(e.key) >= 0 ? '#' + (st.order.indexOf(e.key) + 1) + ' · ' : ''}${incEsc(e.name)}${e.manual ? ' <span style="font-size:10px;color:var(--text3);font-weight:600;">(manual)</span>' : ''}</div>
+      <div style="font-size:12px;color:var(--text2);margin-top:2px;">🕒 ${incEsc(fecha)}</div>
+      <div style="font-size:12px;color:#6ee7b7;margin-top:2px;font-weight:600;">✅ ${e.sent} enviado${e.sent !== 1 ? 's' : ''}${e.failed ? ' <span style="color:#f87171;">· ' + e.failed + ' con error</span>' : ''}</div>
+    </div>`;
+  }).join('');
+  return `<div style="background:var(--surface2);border:1px solid var(--border);border-radius:14px;padding:14px;margin-bottom:14px;">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+      <div style="font-size:13px;font-weight:800;color:var(--text);">📜 Campañas enviadas (${st.log.length})</div>
+      ${st.log.length ? `<button onclick="rmkClearHist()" style="background:none;border:none;color:var(--text3);font-size:11px;text-decoration:underline;cursor:pointer;">Borrar historial</button>` : ''}
+    </div>
+    ${rows || '<div class="income-empty" style="padding:14px 0;">Aún no has enviado campañas.</div>'}
+  </div>`;
+}
+function rmkMsgInput(el) { rmkSave({ msg: el.value }); rmkRefreshInfo(); }
+function rmkCampChanged(v) {
+  const nombre = String(v || '').trim() || 'Navidad 2026';
+  const antes = rmkState();
+  rmkSave({ camp: nombre });
+  const st = rmkState();
+  const k = rmkCampKey(st);
+  const habiaUsada = (st.sent[k] || []).length > 0 || st.log.some(e => e.key === k);
+  rmkEnsureCamp();
+  const num = rmkCampNum(rmkState());
+  if (habiaUsada) toast(`📣 Volviste a la campaña #${num}: se omiten los ya enviados`);
+  else toast(`🆕 Campaña #${num}: nadie ha recibido este mensaje aún`);
+  rmkRender();
+}
+function rmkNewCamp() {
+  const st = rmkState();
+  const r = prompt('Nombre de la NUEVA campaña (con un nombre distinto):', '');
+  if (r === null || !r.trim()) return;
+  rmkSave({ camp: r.trim() });
+  const st2 = rmkState();
+  const k = rmkCampKey(st2);
+  if (st.order.includes(k)) toast('ℹ️ Ya existía una campaña con ese nombre: continúas con ella');
+  else toast('🆕 Nueva campaña creada');
+  rmkEnsureCamp();
+  rmkRender();
+}
+function rmkPickCamp(k) {
+  if (!k) return;
+  const st = rmkState();
+  rmkSave({ camp: st.names[k] || k });
+  rmkRender();
+}
+function rmkSetN(n) { rmkSave({ n: n }); rmkRender(); }
+function rmkNInput(v) { rmkSave({ n: Math.max(0, parseInt(v, 10) || 0) }); rmkRefreshInfo(); }
+function rmkBatch(targets, st) { return st.n > 0 ? targets.slice(0, st.n) : targets; }
+function rmkToggle(id, on) {
+  const st = rmkState();
+  const s = new Set(st.sel);
+  if (on) s.add(id); else s.delete(id);
+  rmkSave({ sel: [...s] });
+  rmkRefreshInfo();
+}
+function rmkToggleFam(f) {
+  const st = rmkState();
+  const a = st.fams.includes(f) ? st.fams.filter(x => x !== f) : [...st.fams, f];
+  rmkSave({ fams: a }); rmkRender();
+}
+function rmkClearFams() { rmkSave({ fams: [] }); rmkRender(); }
+function rmkSearchInput(v) { rmkSave({ q: v }); rmkRefreshList(); }
+function rmkHideSent(on) { rmkSave({ hideSent: !!on }); rmkRender(); }
+function rmkSelectVisible() {
+  const st = rmkState();
+  const s = new Set(st.sel);
+  rmkVisible(rmkBase(), st).filter(x => x.phone).forEach(x => s.add(x.c.id));
+  rmkSave({ sel: [...s] }); rmkRefreshList();
+  toast(`☑️ ${s.size} seleccionados`);
+}
+function rmkClearSel() { rmkSave({ sel: [] }); rmkRefreshList(); }
+function rmkResetSent() {
+  if (!confirm('¿Marcar como NO enviados a todos los de esta campaña?')) return;
+  const st = rmkState();
+  const sent = { ...st.sent }; delete sent[rmkCampKey(st)];
+  rmkSave({ sent }); rmkRender();
+}
+function rmkEditOne(id) {
+  const st = rmkState();
+  const x = rmkBase().find(y => y.c.id === id);
+  if (!x) return;
+  const cur = (typeof st.over[id] === 'string' && st.over[id].trim()) ? st.over[id] : st.msg;
+  const r = prompt(`Mensaje solo para ${x.c.name}.\nDeja el texto vacío para volver al mensaje general:`, cur);
+  if (r === null) return;
+  const over = { ...st.over };
+  if (!r.trim() || r === st.msg) delete over[id]; else over[id] = r;
+  rmkSave({ over }); rmkRefreshList();
+}
+function rmkMarkSent(ids) {
+  const st = rmkState();
+  const sent = { ...st.sent };
+  (ids || []).forEach(k => {
+    const p = String(k).split('|');
+    if (p[0] !== 'rmk' || p.length < 3) return;
+    const camp = p[1], cid = p.slice(2).join('|');
+    const set = new Set(sent[camp] || []);
+    set.add(cid);
+    sent[camp] = [...set];
+  });
+  rmkSave({ sent });
+}
+function rmkSendOne(id) {
+  const st = rmkState();
+  const x = rmkBase().find(y => y.c.id === id);
+  if (!x || !x.phone) { toast('⚠️ Este cliente no tiene teléfono válido'); return; }
+  if (!rmkText(st, x).trim()) { toast('⚠️ Escribe el mensaje primero'); return; }
+  if (rmkSentSet(st).has(x.c.id) && !confirm(x.c.name + ' ya recibió esta campaña. ¿Enviar de nuevo igualmente?')) return;
+  openWhatsApp(x.phone, rmkText(st, x));
+  rmkMarkSent(['rmk|' + rmkCampKey(st) + '|' + id]);
+  rmkSave({ names: { ...st.names, [rmkCampKey(st)]: st.camp } });
+  rmkLogRun(['rmk|' + rmkCampKey(st) + '|' + id], 0, true);
+  setTimeout(rmkRefreshList, 400);
+}
+function rmkStop() { autoSave({ on: false }); rmkRender(); toast('Envío detenido'); }
+
+function rmkStart() {
+  if (!autoIsAndroid()) { toast('⚠️ El envío automático es solo en el celular Android'); return; }
+  const st = rmkState();
+  const all = rmkBase();
+  const targets = rmkTargets(all, st);
+  if (!targets.length) { toast('⚠️ Selecciona al menos un cliente con teléfono'); return; }
+  if (!st.msg.trim()) { toast('⚠️ Escribe el mensaje primero'); return; }
+  const cfg = autoCfg();
+  cfg.min = st.d;
+  cfg.max = st.d;
+  const batch = rmkBatch(targets, st);
+  rmkEnsureCamp();
+  const camp = rmkCampKey(st);
+  const items = batch.map(x => ({ id: 'rmk|' + camp + '|' + x.c.id, phone: x.phone, text: rmkText(st, x) }));
+  const resto = targets.length - batch.length;
+  const ok = confirm(
+    `Se enviarán ${items.length} mensajes de WhatsApp automáticamente, uno cada ${cfg.min}–${cfg.max} segundos.\n\n` +
+    (resto > 0 ? `Quedarán ${resto} seleccionados para la siguiente tanda.\n\n` : '') +
+    `Aparecerá una burbuja flotante para pausar, detener o reanudar.\n\n¿Iniciar?`);
+  if (!ok) return;
+  autoSave({ on: true });
+  cfg.cap = items.length;
+  rmkSave({ names: { ...st.names, [camp]: st.camp } });
+  autoLaunchCompanion(items, cfg);
+}
 
 function renderClientsSection() {
   const container = document.getElementById('weeksContainer');
