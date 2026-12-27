@@ -5353,7 +5353,7 @@ function autoFollowToggle() {
 }
 
 function autoLaunchCompanion(items, cfg) {
-  const payload = { v: 1, min: cfg.min, max: cfg.max, cap: cfg.cap, back: location.origin + '/', items };
+  const payload = { v: 1, min: cfg.min, max: cfg.max, cap: cfg.cap, back: location.origin + '/', items, video: !!cfg.video };
   const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(payload))))
     .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
   const fb = encodeURIComponent(AUTO_APK_URL);
@@ -5661,6 +5661,7 @@ function rmkRender() {
           <button type="button" onmousedown="event.preventDefault()" onclick="rmkFmt('~')" title="Tachado" style="min-width:40px;padding:8px 0;border-radius:8px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:15px;text-decoration:line-through;font-weight:700;cursor:pointer;">S</button>
           <span style="font-size:11px;color:var(--text3);margin-left:4px;">Selecciona el texto y toca el botón</span>
         </div>
+        <div id="rmkVideoBox">${rmkVideoHtml()}</div>
         <textarea id="rmkMsg" rows="9" oninput="rmkMsgInput(this)" onkeydown="rmkMsgKey(event)" placeholder="Escribe aquí el mensaje que quieres enviar..." 
           style="width:100%;box-sizing:border-box;background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:10px 12px;color:var(--text);font-size:14px;font-family:'Outfit',sans-serif;line-height:1.4;resize:vertical;">${incEsc(st.msg)}</textarea>
         <div id="rmkPreview" style="margin-top:10px;background:rgba(37,211,102,0.08);border:1px solid rgba(37,211,102,0.25);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--text2);white-space:pre-wrap;line-height:1.4;"></div>
@@ -5721,7 +5722,8 @@ function rmkRefreshInfo() {
   const p = document.getElementById('rmkPreview');
   if (p) {
     const ej = targets[0] || vis.find(x => x.phone) || all.find(x => x.phone);
-    p.innerHTML = !st.msg.trim() ? 'Escribe el mensaje para ver la vista previa.' : (ej ? 'Vista previa (' + incEsc(ej.c.name) + '):\n\n' + rmkWaHtml(rmkText(st, ej)) : rmkWaHtml(st.msg));
+    const _vid = rmkVideoInfo();
+    p.innerHTML = (!st.msg.trim() && _vid) ? '🎬 Se enviará solo el video (sin texto).' : !st.msg.trim() ? 'Escribe el mensaje para ver la vista previa.' : (ej ? 'Vista previa (' + incEsc(ej.c.name) + '):\n\n' + rmkWaHtml(rmkText(st, ej)) : rmkWaHtml(st.msg));
   }
 }
 function rmkRefreshList() {
@@ -5779,6 +5781,38 @@ function rmkHistHtml(st) {
     ${rows || '<div class="income-empty" style="padding:14px 0;">Aún no has enviado campañas.</div>'}
   </div>`;
 }
+// ---- Video adjunto (se envía como multimedia de WhatsApp, con el texto como pie) ----
+function rmkVideoInfo() {
+  try {
+    if (window.MLA && typeof MLA.videoGuardado === 'function') {
+      const r = String(MLA.videoGuardado() || '');
+      if (r) { const p = r.split('|'); return { name: p[0], kb: parseInt(p[1], 10) || 0 }; }
+    }
+  } catch (e) {}
+  return null;
+}
+function rmkVideoHtml() {
+  const ok = !!(window.MLA && typeof MLA.elegirVideo === 'function');
+  const v = rmkVideoInfo();
+  const bs = 'padding:10px 14px;border-radius:10px;border:1px solid var(--border);background:var(--surface);color:var(--text);font-size:13px;font-weight:700;cursor:pointer;';
+  if (!ok) return '<div style="font-size:12px;color:var(--text3);margin-bottom:8px;">🎬 Para adjuntar un video, instala la última versión de la APK de MylifeApp.</div>';
+  if (!v) return '<button type="button" onclick="rmkPickVideo()" style="' + bs + 'width:100%;margin-bottom:8px;">🎬 Adjuntar video (opcional)</button>';
+  const mb = (v.kb / 1024).toFixed(1);
+  return '<div style="display:flex;align-items:center;gap:8px;background:rgba(124,106,247,0.1);border:1px solid rgba(124,106,247,0.35);border-radius:10px;padding:8px 10px;margin-bottom:8px;">' +
+    '<span style="font-size:20px;">🎬</span><div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + incEsc(v.name) + '</div>' +
+    '<div style="font-size:11px;color:var(--text3);">' + mb + ' MB · el texto va como pie del video' + (v.kb > 51200 ? ' · ⚠️ pesado: WhatsApp tardará más' : '') + '</div></div>' +
+    '<button type="button" onclick="rmkPickVideo()" style="' + bs + 'padding:8px 10px;">Cambiar</button>' +
+    '<button type="button" onclick="rmkDropVideo()" style="' + bs + 'padding:8px 10px;">✕</button></div>';
+}
+function rmkVideoRefresh() {
+  const b = document.getElementById('rmkVideoBox'); if (b) b.innerHTML = rmkVideoHtml();
+  rmkRefreshInfo();
+}
+function rmkPickVideo() { try { MLA.elegirVideo(); } catch (e) { toast('⚠️ Actualiza la APK para adjuntar videos'); } }
+function rmkDropVideo() { try { MLA.quitarVideo(); } catch (e) {} rmkVideoRefresh(); }
+function rmkVideoListo(name, kb) { rmkVideoRefresh(); toast('✅ Video listo: ' + name); }
+function rmkVideoError(msg) { toast('⚠️ ' + msg); }
+
 function rmkMsgInput(el) { rmkSave({ msg: el.value }); rmkRefreshInfo(); }
 function rmkCampChanged(v) {
   const nombre = String(v || '').trim() || 'Navidad 2026';
@@ -5904,7 +5938,8 @@ function rmkStart() {
   const all = rmkBase();
   const targets = rmkTargets(all, st);
   if (!targets.length) { toast('⚠️ Selecciona al menos un cliente con teléfono'); return; }
-  if (!st.msg.trim()) { toast('⚠️ Escribe el mensaje primero'); return; }
+  const vid = rmkVideoInfo();
+  if (!st.msg.trim() && !vid) { toast('⚠️ Escribe el mensaje o adjunta un video'); return; }
   rmkEnsureCamp();
   const batch = rmkBatch(targets, st);
   const items = rmkBuildItems(st, batch);
@@ -5913,9 +5948,10 @@ function rmkStart() {
   cfg.min = st.d;
   cfg.max = st.d;
   cfg.cap = items.length;
+  cfg.video = !!vid;
   const resto = targets.length - items.length;
   const ok = confirm(
-    `Se enviarán ${items.length} mensajes de WhatsApp automáticamente, uno cada ${cfg.min}–${cfg.max} segundos.\n\n` +
+    `Se enviarán ${items.length} ${vid ? (st.msg.trim() ? 'videos con texto' : 'videos') : 'mensajes'} de WhatsApp automáticamente, uno cada ${cfg.min}–${cfg.max} segundos.\n\n` +
     (resto > 0 ? `Quedarán ${resto} seleccionados para la siguiente tanda.\n\n` : '') +
     `Aparecerá una burbuja flotante para pausar, detener o reanudar.\n\n¿Iniciar?`);
   if (!ok) return;
@@ -12223,7 +12259,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 // Cada entrega sube APP_BUILD y el archivo version.json. Si la app abierta es
 // más vieja que version.json, aparece una ventana que no se puede cerrar.
 // ========================================================
-const APP_BUILD = 225;
+const APP_BUILD = 226;
 let _updShown = false, _updLast = 0;
 function updEsPWA() {
   return location.protocol === 'https:' && /(^|\.)proyectopasivo\.com$/.test(location.hostname);
