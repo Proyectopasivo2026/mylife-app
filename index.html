@@ -6830,6 +6830,8 @@ function setIncomeSource(src) {
   if (campRow) campRow.style.display = (src === 'publicidad') ? 'flex' : 'none';
   if (src !== 'publicidad') selectedCampaignId = null;
   _incClientError = '';
+  const cbox = document.getElementById('incClientBox');
+  if (cbox) cbox.style.display = incSinCliente(src) ? 'none' : 'block';
   incClientRefreshHint();
 }
 
@@ -7563,7 +7565,7 @@ function renderIncomeSection(closeKeyboard) {
         `).join('')}
         <button class="src-manage-btn" onclick="openSourceModal()" title="Gestionar orígenes">＋</button>
       </div>
-      <div class="inc-client-box">
+      <div class="inc-client-box" id="incClientBox" style="display:${incSinCliente(incomeSource) ? 'none' : 'block'};">
         <input class="expense-desc-input" id="incClientName" type="text" list="incClientNames"
           autocomplete="off" autocorrect="off" spellcheck="false" enterkeyhint="next"
           placeholder="👤 Nombre del cliente" value="${incEsc(incClientDraft.name)}"
@@ -7712,7 +7714,10 @@ function nextOrderId(client, key) {
 }
 
 // Revisa el cliente de la venta. Devuelve {ok:true,...} o {ok:false,msg,focus?}
+// Orígenes que no llevan cliente (carreras de inDriver): no se pide nombre ni teléfono
+function incSinCliente(src) { return slugSource(src) === 'carreras'; }
 function incomeClientCheck(name, phoneRaw, source) {
+  if (incSinCliente(source)) return { ok: true, none: true };
   if (!name && !phoneRaw) {
     if (source === 'licitaciones') return { ok: true, none: true };   // organismos públicos: cliente opcional
     return { ok: false, msg: '⚠️ Ingresa el nombre y el teléfono del cliente', focus: 'incClientName' };
@@ -12212,6 +12217,63 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 // Pedimos al navegador que no borre los datos locales de la app si el
 // teléfono se queda con poco espacio.
+
+// ========================================================
+// ACTUALIZACIÓN OBLIGATORIA DE LA APP (igual que Driver Plus)
+// Cada entrega sube APP_BUILD y el archivo version.json. Si la app abierta es
+// más vieja que version.json, aparece una ventana que no se puede cerrar.
+// ========================================================
+const APP_BUILD = 225;
+let _updShown = false, _updLast = 0;
+function updEsPWA() {
+  return location.protocol === 'https:' && /(^|\.)proyectopasivo\.com$/.test(location.hostname);
+}
+async function updCheck() {
+  if (!updEsPWA() || _updShown || !navigator.onLine) return;
+  if (Date.now() - _updLast < 20000) return;
+  _updLast = Date.now();
+  try {
+    const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return;
+    const j = await r.json();
+    if (Number(j.v) > APP_BUILD) updShow(j);
+  } catch (e) { /* sin internet: no molesta */ }
+}
+function updShow(j) {
+  if (_updShown) return;
+  _updShown = true;
+  try { if (typeof saveToStorage === 'function') saveToStorage(); } catch (e) {}
+  const d = document.createElement('div');
+  d.id = 'updOverlay';
+  d.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(5,6,12,0.92);display:flex;align-items:center;justify-content:center;padding:24px;';
+  d.innerHTML = '<div style="max-width:340px;width:100%;background:#16182a;border:1px solid rgba(167,139,250,0.4);border-radius:18px;padding:22px;text-align:center;font-family:Outfit,sans-serif;color:#fff;">' +
+    '<div style="font-size:34px;margin-bottom:6px;">🔄</div>' +
+    '<div style="font-size:18px;font-weight:800;margin-bottom:8px;">Actualización obligatoria</div>' +
+    '<div style="font-size:14px;line-height:1.45;color:#b8bcd6;margin-bottom:16px;">Hay una versión nueva de MylifeApp' + (j && j.name ? ' (' + String(j.name).replace(/[<>&]/g, '') + ')' : '') + '. Debes actualizar para seguir usando la aplicación.</div>' +
+    '<button id="updBtn" style="width:100%;padding:14px;border:none;border-radius:12px;background:linear-gradient(135deg,#8b5cf6,#6366f1);color:#fff;font-size:15px;font-weight:800;cursor:pointer;">Actualizar</button>' +
+    '<div id="updMsg" style="font-size:12px;color:#8b90ad;margin-top:10px;min-height:16px;"></div></div>';
+  document.body.appendChild(d);
+  document.getElementById('updBtn').onclick = updApply;
+}
+async function updApply() {
+  const b = document.getElementById('updBtn'), m = document.getElementById('updMsg');
+  if (b) { b.disabled = true; b.style.opacity = '0.6'; b.textContent = 'Actualizando…'; }
+  try {
+    if ('serviceWorker' in navigator) {
+      const regs = await navigator.serviceWorker.getRegistrations();
+      await Promise.all(regs.map(r => r.unregister()));
+    }
+    if (window.caches) {
+      const ks = await caches.keys();
+      await Promise.all(ks.map(k => caches.delete(k)));
+    }
+  } catch (e) { if (m) m.textContent = 'Reintentando…'; }
+  location.replace(location.pathname + '?u=' + Date.now());
+}
+window.addEventListener('load', function () { setTimeout(updCheck, 3000); });
+document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') updCheck(); });
+setInterval(updCheck, 5 * 60 * 1000);
+
 if (navigator.storage && navigator.storage.persist) {
   navigator.storage.persist().catch(function () {});
 }

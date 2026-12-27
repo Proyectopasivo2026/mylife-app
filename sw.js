@@ -16,7 +16,7 @@
  * Cambia CACHE_VERSION solo si cambias íconos, manifest o recursos externos,
  * para que los teléfonos descarten la copia guardada anterior.
  */
-const CACHE_VERSION = 'mylifeapp-pwa-v224';
+const CACHE_VERSION = 'mylifeapp-pwa-v225';
 
 const INDEX_URL = new URL('./index.html', self.registration.scope).href;
 
@@ -124,6 +124,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
 
   if (url.origin === self.location.origin) {
+    // version.json siempre directo a internet (así el aviso de actualización es inmediato)
+    if (url.pathname.endsWith('/version.json')) return;
     const isHtml = request.mode === 'navigate' ||
                    url.pathname.endsWith('/') ||
                    url.pathname.endsWith('/index.html');
