@@ -3337,6 +3337,7 @@ let sections = [
   { id: 14, name: 'Mercado Publico',          emoji: '🎖️' },
   { id: 15, name: 'Descarga de videos',        emoji: '📥' },
   { id: 16, name: 'Remarketing Masivo',        emoji: '📣' },
+  { id: 17, name: 'Descargas al pendrive',     emoji: '💾' },
 ];
 let activeSection = 1;
 
@@ -3724,6 +3725,7 @@ function loadFromStorage() {
       { id: 14, name: 'Mercado Publico',           emoji: '🎖️' },
       { id: 15, name: 'Descarga de videos',        emoji: '📥' },
       { id: 16, name: 'Remarketing Masivo',        emoji: '📣' },
+      { id: 17, name: 'Descargas al pendrive',     emoji: '💾' },
     ];
     let sectionsChanged = false;
     REQUIRED_SECTIONS.forEach(req => {
@@ -4320,6 +4322,11 @@ function switchSection(id) {
     document.getElementById('viewControls').style.display = 'none';
     document.getElementById('monthLabel').textContent = '';
     rmkRender();
+  } else if (id === 17) {
+    document.getElementById('statsGrid').innerHTML = '';
+    document.getElementById('viewControls').style.display = 'none';
+    document.getElementById('monthLabel').textContent = '';
+    usbRender();
   } else {
     document.getElementById('statsGrid').innerHTML = '';
     document.getElementById('viewControls').style.display = 'none';
@@ -12259,7 +12266,7 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 // Cada entrega sube APP_BUILD y el archivo version.json. Si la app abierta es
 // más vieja que version.json, aparece una ventana que no se puede cerrar.
 // ========================================================
-const APP_BUILD = 226;
+const APP_BUILD = 227;
 let _updShown = false, _updLast = 0;
 function updEsPWA() {
   return location.protocol === 'https:' && /(^|\.)proyectopasivo\.com$/.test(location.hostname);
@@ -12309,6 +12316,124 @@ async function updApply() {
 window.addEventListener('load', function () { setTimeout(updCheck, 3000); });
 document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') updCheck(); });
 setInterval(updCheck, 5 * 60 * 1000);
+
+
+// ========================================================
+// DESCARGAS AL PENDRIVE (OTG): el archivo se guarda directo en el pendrive,
+// sin usar la memoria del teléfono. Solo funciona en la APK de Android.
+// ========================================================
+let _usbTimer = null;
+function usbOk() { return !!(window.MLA && typeof MLA.usbAgregar === 'function'); }
+function usbFmt(b) {
+  if (!(b >= 0)) return '';
+  if (b < 1048576) return Math.round(b / 1024) + ' KB';
+  if (b < 1073741824) return (b / 1048576).toFixed(1) + ' MB';
+  return (b / 1073741824).toFixed(2) + ' GB';
+}
+// Enlaces de Google Drive / Dropbox -> enlace directo de descarga
+function usbNormaliza(u) {
+  u = String(u || '').trim();
+  let m = u.match(/drive\.google\.com\/file\/d\/([\w-]+)/) || u.match(/drive\.google\.com\/(?:open|uc)\?(?:[^#]*&)?id=([\w-]+)/);
+  if (m) return 'https://drive.google.com/uc?export=download&id=' + m[1];
+  if (/dropbox\.com\//.test(u)) return u.replace(/([?&])dl=0/, '$1dl=1').replace(/^(https?:\/\/[^?#]+)$/, '$1?dl=1');
+  return u;
+}
+function usbRender() {
+  if (activeSection !== 17) return;
+  const c = document.getElementById('weeksContainer');
+  if (!usbOk()) {
+    c.innerHTML = `
+    <div style="max-width:640px;margin:20px auto;padding:16px;text-align:center;">
+      <div style="font-size:48px;">💾</div>
+      <h3 style="margin:8px 0 4px;">Descargas al pendrive</h3>
+      <p style="color:var(--text3);font-size:13px;line-height:1.5;">Esta sección funciona solo en la aplicación de Android (APK de MylifeApp, última versión). Instálala y vuelve a abrir esta sección.</p>
+    </div>`;
+    return;
+  }
+  c.innerHTML = `
+  <div style="max-width:640px;margin:0 auto;padding:12px 14px 80px;">
+    <div style="text-align:center;margin-bottom:12px;">
+      <div style="font-size:40px;">💾</div>
+      <h3 style="margin:4px 0;">Descargas al pendrive</h3>
+      <p style="color:var(--text3);font-size:12px;line-height:1.5;margin:0;">Pega enlaces de descarga y el archivo se guarda directo en tu pendrive (OTG), sin usar la memoria del celular.</p>
+    </div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:12px;">
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;">📂 Carpeta de destino</div>
+      <div id="usbCarpeta" style="font-size:14px;margin-bottom:8px;"></div>
+      <button onclick="MLA.usbElegirCarpeta()" class="income-add-btn" style="margin:0;width:100%;">📂 Elegir carpeta del pendrive</button>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.4;">Conecta el pendrive, toca el botón y elige tu pendrive en el menú ☰ de la izquierda; entra a una carpeta (o crea una) y presiona "Usar esta carpeta".</div>
+    </div>
+    <div style="background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:12px;margin-bottom:12px;">
+      <div style="font-size:12px;font-weight:700;color:var(--text2);margin-bottom:6px;">🔗 Enlaces (uno por línea)</div>
+      <textarea id="usbLinks" rows="5" placeholder="https://..." autocomplete="off" autocorrect="off" spellcheck="false"
+        style="width:100%;box-sizing:border-box;background:var(--surface2,#1a1a24);border:1px solid var(--border);border-radius:10px;padding:10px;color:var(--text);font-size:13px;font-family:monospace;resize:vertical;"></textarea>
+      <div style="display:flex;gap:8px;margin-top:8px;">
+        <button onclick="usbPegar()" class="income-add-btn" style="margin:0;">📋 Pegar</button>
+        <button onclick="usbIniciar()" class="income-add-btn" style="margin:0;flex:1;">⬇️ Descargar al pendrive</button>
+      </div>
+      <div style="font-size:11px;color:var(--text3);margin-top:6px;line-height:1.4;">Sirven enlaces directos al archivo (también de Google Drive y Dropbox). Los archivos grandes de Drive que piden confirmación antivirus no se pueden descargar.</div>
+    </div>
+    <div id="usbCola"></div>
+  </div>`;
+  usbRefrescarCarpeta();
+  usbPintar();
+  if (_usbTimer) clearInterval(_usbTimer);
+  _usbTimer = setInterval(function () {
+    if (activeSection !== 17) { clearInterval(_usbTimer); _usbTimer = null; return; }
+    usbPintar();
+  }, 1000);
+}
+function usbRefrescarCarpeta() {
+  const el = document.getElementById('usbCarpeta'); if (!el) return;
+  let n = '';
+  try { n = String(MLA.usbCarpeta() || ''); } catch (e) {}
+  el.innerHTML = n ? '✅ <b>' + incEsc(n) + '</b>' : '<span style="color:#f59e0b;">⚠️ Aún no elegiste la carpeta del pendrive</span>';
+}
+function usbCarpetaLista(n) { usbRefrescarCarpeta(); toast('✅ Carpeta lista: ' + n); }
+function usbError(m) { toast('⚠️ ' + m); }
+async function usbPegar() {
+  try {
+    const t = await navigator.clipboard.readText();
+    const el = document.getElementById('usbLinks');
+    if (el && t) el.value = (el.value ? el.value.replace(/\s+$/, '') + '\n' : '') + t.trim();
+  } catch (e) { toast('⚠️ No pude leer el portapapeles: pega el enlace a mano'); }
+}
+function usbIniciar() {
+  let n = ''; try { n = String(MLA.usbCarpeta() || ''); } catch (e) {}
+  if (!n) { toast('⚠️ Primero elige la carpeta del pendrive'); return; }
+  const el = document.getElementById('usbLinks');
+  const urls = (el ? el.value : '').split(/\s+/).map(usbNormaliza).filter(u => /^https?:\/\//i.test(u));
+  if (!urls.length) { toast('⚠️ Pega al menos un enlace que empiece con http'); return; }
+  try { MLA.usbAgregar(JSON.stringify(urls)); } catch (e) { toast('⚠️ Actualiza la APK para usar esta función'); return; }
+  el.value = '';
+  toast('⬇️ ' + urls.length + ' descarga' + (urls.length !== 1 ? 's' : '') + ' en cola');
+  setTimeout(usbPintar, 400);
+}
+function usbPintar() {
+  const box = document.getElementById('usbCola'); if (!box) return;
+  let a = [];
+  try { a = JSON.parse(MLA.usbEstado() || '[]'); } catch (e) {}
+  if (!a.length) { box.innerHTML = ''; return; }
+  const hayFin = a.some(t => t.estado === 'listo' || t.estado === 'error' || t.estado === 'cancelado');
+  box.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;margin:4px 2px 8px;"><div style="font-size:12px;font-weight:700;color:var(--text2);">DESCARGAS</div>' +
+    (hayFin ? '<button onclick="MLA.usbLimpiar();usbPintar()" style="background:none;border:none;color:var(--accent);font-size:12px;font-weight:700;cursor:pointer;">Limpiar terminadas</button>' : '') + '</div>' +
+    a.map(t => {
+      const pct = t.total > 0 ? Math.min(100, Math.round(t.hechos * 100 / t.total)) : 0;
+      const nombre = t.nombre || t.url;
+      let est = '';
+      if (t.estado === 'cola') est = '⏳ En cola';
+      else if (t.estado === 'descargando') est = '⬇️ ' + usbFmt(t.hechos) + (t.total > 0 ? ' de ' + usbFmt(t.total) + ' · ' + pct + ' %' : '');
+      else if (t.estado === 'listo') est = '✅ Guardado en el pendrive (' + usbFmt(t.hechos) + ')';
+      else if (t.estado === 'cancelado') est = '🚫 Cancelada';
+      else est = '❌ ' + incEsc(t.msg || 'Error');
+      const barra = (t.estado === 'descargando' || t.estado === 'listo') ?
+        '<div style="height:6px;border-radius:4px;background:var(--surface2,#1a1a24);overflow:hidden;margin-top:6px;"><div style="height:100%;width:' + (t.estado === 'listo' ? 100 : (t.total > 0 ? pct : 30)) + '%;background:' + (t.estado === 'listo' ? '#4ade80' : '#8b5cf6') + ';"></div></div>' : '';
+      const cancel = (t.estado === 'cola' || t.estado === 'descargando') ? '<button onclick="MLA.usbCancelar(' + t.id + ')" style="background:none;border:1px solid var(--border);color:var(--text2);border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer;">Cancelar</button>' : '';
+      return '<div style="background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:10px 12px;margin-bottom:8px;display:flex;gap:10px;align-items:center;">' +
+        '<div style="flex:1;min-width:0;"><div style="font-size:13px;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + incEsc(nombre) + '</div>' +
+        '<div style="font-size:12px;color:var(--text3);margin-top:2px;">' + est + '</div>' + barra + '</div>' + cancel + '</div>';
+    }).join('');
+}
 
 if (navigator.storage && navigator.storage.persist) {
   navigator.storage.persist().catch(function () {});
